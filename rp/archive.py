@@ -45,19 +45,21 @@ def _stream(path):
 
 
 def _pax(data):
-    fields = {}
-    while data:
-        count, space, _ = data.partition(b" ")
-        if not space or not count.isdigit() or len(count) > 8:
+    fields, cursor = {}, 0
+    while cursor < len(data):
+        space = data.find(b" ", cursor, cursor + 9)
+        count = data[cursor:space] if space >= 0 else b""
+        if not count.isdigit():
             raise ValueError("invalid pax length")
-        n = int(count)
-        if not len(count) + 3 < n <= len(data) or data[n - 1] != 10:
+        end = cursor + int(count)
+        if not space + 3 < end <= len(data) or data[end - 1] != 10:
             raise ValueError("invalid pax record")
-        key, sep, value = data[len(count) + 1:n - 1].partition(b"=")
-        if not sep or not key or key in fields or b"\0" in key or key.startswith(b"GNU.sparse"):
+        key, sep, value = data[space + 1:end - 1].partition(b"=")
+        if (not sep or not key or key in fields or b"\0" in key
+                or key.startswith(b"GNU.sparse") or len(fields) >= 1024):
             raise ValueError("invalid or unsupported pax attribute")
         fields[key] = value
-        data = data[n:]
+        cursor = end
     return fields
 
 
