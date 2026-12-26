@@ -147,6 +147,34 @@ class Solver(TestCase):
         with self.assertRaises(Refusal):
             search(repos, ["["])
 
+    def test_retained_and_refused(self):
+        # Two names, every dependency graph and cross-conflict, every
+        # installed and requested subset. Reinstalling a root retires it.
+        labels = "ab"
+        subsets = [set(name for name, yes in zip(labels, mask) if yes)
+                   for mask in product([False, True], repeat=2)]
+        for da, db_, forbid in product(subsets, repeat=3):
+            needs = {"a": da, "b": db_}
+            packages = {n: pkg(n, depends=" ".join(sorted(needs[n])),
+                               conflicts=labels[1-i] if n in forbid else "")
+                        for i, n in enumerate(labels)}
+            requests = [({n: packages[n] for n in old}, dict(targets=sorted(roots)))
+                        for old, roots in product(subsets, repeat=2)]
+            for (old, request), plan in zip(requests, _batch({"r": packages}, requests), strict=True):
+                roots = set(request["targets"])
+                # With only two names, any path to a different name has
+                # length one after cycles have been removed.
+                final = set(old) | roots | set().union(*(needs[n] for n in roots))
+                missing = any(needs[n] - final for n in final)
+                conflict = len(final) == 2 and bool(forbid)
+                if missing or conflict:
+                    self.assertIsInstance(plan, Refusal)
+                    self.assertIn("missing dependency" if missing else "conflict", str(plan))
+                else:
+                    self.assertNotIsInstance(plan, Refusal)
+                    self.assertEqual(set(names(plan.install)), roots | (final - set(old)))
+                    self.assertEqual(set(names(plan.remove)), roots & set(old))
+
     def test_complete_small_graphs(self):
         # Every directed graph on three names, including self arcs. All
         # target subsets must succeed and install exactly the reachable set.
