@@ -111,7 +111,7 @@ def hooks(root, plan):
                 plan.messages.add(f"Hook not evaluated or run at {path}")
 
 
-def prepare(root, archives, remove, dependencies, hold, skip):
+def prepare(root, archives, remove, dependencies, hold, skip, *, now=None):
     plan = Plan()
     old, incoming = local(root), {}
     remaining = MAX_BYTES
@@ -151,7 +151,8 @@ def prepare(root, archives, remove, dependencies, hold, skip):
     overlap = names & folders
     require(not overlap, f"File and directory conflict at {min(overlap, default='')!r}")
     files(root, plan, old, incoming, outgoing, added, names | folders, hold, skip)
-    now = time.time_ns()
+    if now is None:
+        now = time.time_ns()
     database(root, plan, old, retired, incoming, dependencies, now, skip)
 
     needed = {x for x in dirs if x not in skip}

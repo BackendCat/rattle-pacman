@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+from collections import Counter
 
 from .common import DB, LOG, STAGE, Refusal, Result, check, decide, require
 
@@ -57,14 +58,22 @@ def _stage_file(fd, slot, path, entry, messages):
         os.close(out)
 
 
+def ordered(plan):
+    # Hard links may precede the file they name in the input.
+    return sorted(plan.put.items(), key=lambda row: row[1].kind == "hard")
+
+
+def directory_values(plan):
+    return {p: [e.mode, e.uid, e.gid, e.ns] for p, e in plan.dirs.items()}
+
+
 def publish(root, plan, request):
     os.mkdir(STAGE, 0o700, dir_fd=root.fd)
     os.fsync(root.fd)
     with root.directory(STAGE) as stage:
         slots = {}
         moves = {}
-        # Hard links may precede the file they name in the input.
-        for path, e in sorted(plan.put.items(), key=lambda row: row[1].kind == "hard"):
+        for path, e in ordered(plan):
             slot = f"f{len(slots)}"
             if e.kind == "hard":
                 os.link(slots[e.target], slot, src_dir_fd=stage, dst_dir_fd=stage,
@@ -73,9 +82,8 @@ def publish(root, plan, request):
                 _stage_file(stage, slot, path, e, plan.messages)
             slots[path] = slot
             moves[path] = [slot, os.stat(slot, dir_fd=stage, follow_symlinks=False).st_ino]
-        dirs = {}
-        for path, e in plan.dirs.items():
-            dirs[path] = [e.mode, e.uid, e.gid, e.ns]
+        dirs = directory_values(plan)
+        for e in plan.dirs.values():
             if os.geteuid() and (e.uid != os.geteuid() or e.gid not in {os.getegid(), *os.getgroups()}):
                 plan.messages.add(f"Could not set ownership to {e.uid}:{e.gid}")
         body = json.dumps(dict(version=1, request=request, messages=sorted(plan.messages),
@@ -100,10 +108,19 @@ def _load(root):
     digest, _, body = root.read(LOG, MAX_LOG).partition(b"\n")
     require(hashlib.sha256(body).hexdigest().encode() == digest, "Damaged transaction log")
     record = json.loads(body)
-    require(record["version"] == 1, "Unknown transaction version")
+    require(type(record) is dict and record["version"] == 1, "Unknown transaction version")
+    require(type(record["moves"]) is dict and type(record["dirs"]) is dict and
+            all(type(record[k]) is list for k in ("messages", "unlink", "prune")) and
+            all(type(s) is str for s in record["messages"]), "Invalid transaction fields")
+    for attrs in record["dirs"].values():
+        require(type(attrs) is list and len(attrs) == 4 and all(type(i) is int for i in attrs)
+                and 0 <= attrs[0] <= 0o7777 and 0 <= attrs[1] < 2**32 - 1
+                and 0 <= attrs[2] < 2**32 - 1 and 0 <= attrs[3] < 2**63,
+                "Invalid directory metadata")
     names = set()
     for key in ("moves", "dirs", "unlink", "prune"):
         for path in record[key]:
+            require(type(path) is str, "Invalid journal path")
             check(path)
             require(path.split("/")[0] not in (STAGE, LOG) and path not in names,
                     "Overlapping journal paths")
@@ -122,6 +139,10 @@ def _discard(root):
         names = os.listdir(fd)
         require(all(name == MANIFEST or SLOT.fullmatch(name) for name in names),
                 "Unrecognized staging directory")
+        files = [root.stat(STAGE + "/" + name) for name in names]
+        counts = Counter(st.st_ino for st in files)
+        require(all((stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)) and
+                    st.st_nlink == counts[st.st_ino] for st in files), "Unsafe stage contents")
         for name in names:
             os.unlink(name, dir_fd=fd)
         os.fsync(fd)
@@ -152,7 +173,7 @@ def _sync(root, paths):
             os.fsync(fd)
 
 
-def _phase(root, record, stage, pending, db, messages):
+def _phase(root, record, stage, pending, db):
     def belongs(path):
         return (path == DB or path.startswith(DB + "/")) == db
 
@@ -171,11 +192,9 @@ def _phase(root, record, stage, pending, db, messages):
             changed.add(path.rpartition("/")[0])
     for path in record["unlink"]:
         if belongs(path):
-            try:
+            if root.stat(path):
                 with root.parent(path) as (parent, leaf):
                     os.unlink(leaf, dir_fd=parent)
-            except FileNotFoundError:
-                pass
             folder = path.rpartition("/")[0]
             if not folder or root.stat(folder):
                 changed.add(folder)
@@ -193,7 +212,11 @@ def _phase(root, record, stage, pending, db, messages):
                     os.fsync(parent)
             except FileNotFoundError:
                 pass
-    for path in reversed(directories):
+
+
+def _finish_directories(root, record, messages):
+    # A read-only payload parent can also be an ancestor of the database.
+    for path in sorted(record["dirs"], key=lambda p: p.count("/"), reverse=True):
         mode, uid, gid, ns = record["dirs"][path]
         with root.directory(path) as fd:
             _owner(messages, uid, gid, lambda: os.fchown(fd, uid, gid))
@@ -202,29 +225,31 @@ def _phase(root, record, stage, pending, db, messages):
             os.fsync(fd)
 
 
-def resume(root, request=None):
+def resume(root, request=None, validate=None):
     stage, log = root.stat(STAGE), root.stat(LOG)
     if stage:
-        require(stat.S_ISDIR(stage.st_mode) and stat.S_IMODE(stage.st_mode) == 0o700,
+        require(stat.S_ISDIR(stage.st_mode) and stage.st_mode & 0o777 == 0o700,
                 "Unsafe staging directory")
     record = None
     if log:
         require(stat.S_ISREG(log.st_mode) and log.st_nlink == 1, "Unsafe recovery log")
         try:
             record = _load(root)
-        except (KeyError, ValueError, TypeError):
+        except (KeyError, ValueError, TypeError, RecursionError):
             pass
     action, = decide([("log", bool(log), record is not None, bool(stage))])
     if action == "Idle":
         return None
     if action == "Discard":
+        if validate:
+            validate.unpublished()
         _discard(root)
         return None
     require(action in ("Replay", "Retire") and record is not None,
             "Invalid transaction evidence. Preserve the root for inspection")
     require(request is None or record["request"] == request,
             "A different transaction needs recovery first")
-    messages = set(record["messages"])
+    messages = validate.published(record, bool(stage)) if validate else set(record["messages"])
     if action == "Replay":
         # A previous caller may have died just after publishing the name.
         os.fsync(root.fd)
@@ -232,7 +257,8 @@ def resume(root, request=None):
             os.fsync(fd)
             pending = _pending(root, fd, record["moves"])
             for db in (False, True):
-                _phase(root, record, fd, pending, db, messages)
+                _phase(root, record, fd, pending, db)
+            _finish_directories(root, record, messages)
         os.rmdir(STAGE, dir_fd=root.fd)
     os.fsync(root.fd)
     os.unlink(LOG, dir_fd=root.fd)

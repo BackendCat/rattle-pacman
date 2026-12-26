@@ -1,0 +1,180 @@
+"""Checks at the boundary between the journal, the root and the caller."""
+import hashlib
+import json
+import lzma
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from placing import apply, recover, recover_empty, Refusal, _identity
+from placing.common import LOG, STAGE, VERSION
+from placing.journal import publish
+from placing.plan import prepare
+from placing.root import locked
+from test_isolation import archive, HARD, LINK, ITEM, untouched
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.root = self.base / "root"
+        self.root.mkdir()
+        self.entries = [("lib/", None), ("lib/p", "payload"), ("lib/h", (HARD, "lib/p")),
+                        ("lib/l", (LINK, "p")), ("s", "data"), (".INSTALL", "exit 49"),
+                        ("usr/share/libalpm/hooks/example.hook", "skip me")]
+        self.pkgs = [archive(self.base / "package", self.entries)]
+        self.stage = self.root / STAGE
+        self.log = self.root / LOG
+
+    def commit(self):
+        options = set(), set(), set(), set()
+        with locked(self.root) as tree:
+            plan = prepare(tree, self.pkgs, *options)
+            publish(tree, plan, _identity(self.pkgs, options))
+        return json.loads(self.log.read_bytes().partition(b"\n")[2])
+
+    def rewrite(self, record):
+        body = json.dumps(record).encode()
+        self.log.write_bytes(hashlib.sha256(body).hexdigest().encode() + b"\n" + body)
+
+    def deny(self, function=recover_empty, *args, **kwargs):
+        with untouched(self.base):
+            with self.assertRaises((Refusal, OSError)):
+                function(self.root, *args, **kwargs)
+
+    def check(self, result):
+        self.assertEqual(2, result.status)
+        self.assertTrue(any("scriptlet" in s for s in result.messages))
+        self.assertTrue(any("example.hook" in s for s in result.messages))
+        self.assertEqual(b"9\n", (self.root / VERSION).read_bytes())
+        self.assertEqual("payload", (self.root / "lib/p").read_text())
+        self.assertTrue((self.root / "lib/p").samefile(self.root / "lib/h"))
+        self.assertEqual("p", os.readlink(self.root / "lib/l"))
+        self.assertFalse(self.log.exists() or self.stage.exists())
+
+    def test_unpublished(self):
+        self.commit()
+        self.log.rename(self.stage / "manifest")
+        self.deny(apply, self.pkgs, require_empty=True)
+        self.assertIsNone(recover_empty(self.root, self.pkgs))
+        self.assertEqual([], list(self.root.iterdir()))
+        self.check(apply(self.root, self.pkgs, require_empty=True))
+
+    def test_bad_request(self):
+        self.commit()
+        self.deny(apply, self.pkgs, require_empty=True)
+        self.deny(apply, [], remove=["sample"])
+        self.deny(recover_empty, self.pkgs, dependencies=["sample"])
+        self.pkgs[0][0].write_bytes(b"changed")
+        self.deny(recover_empty, self.pkgs)
+        self.check(recover(self.root))
+
+    def test_checksum(self):
+        self.commit()
+        self.log.write_bytes(self.log.read_bytes()[:-1])
+        self.deny(recover)
+        self.deny(recover_empty, self.pkgs)
+
+    def test_unplanned_deletion(self):
+        record = self.commit()
+        record["unlink"] = ["other"]
+        self.rewrite(record)
+        self.deny(recover_empty, self.pkgs)
+
+    def test_directory_metadata(self):
+        record = self.commit()
+        record["dirs"]["lib"][0] = 0o777
+        self.rewrite(record)
+        self.deny(recover_empty, self.pkgs)
+
+    def test_unrelated_file(self):
+        self.commit()
+        (self.root / "extra").touch()
+        self.deny(recover_empty, self.pkgs)
+
+    def test_missing_inode(self):
+        record = self.commit()
+        (self.stage / record["moves"]["s"][0]).unlink()
+        self.deny(recover)
+        self.deny(recover_empty, self.pkgs)
+
+    def test_changed_bytes(self):
+        record = self.commit()
+        slot = self.stage / record["moves"]["s"][0]
+        timestamp = slot.stat().st_mtime_ns
+        slot.write_text("xxxx")
+        os.utime(slot, ns=(timestamp, timestamp))
+        self.deny(recover_empty, self.pkgs)
+
+    def test_changed_links(self):
+        record = self.commit()
+        slot = self.stage / record["moves"]["lib/l"][0]
+        timestamp = slot.lstat().st_mtime_ns
+        slot.unlink()
+        slot.symlink_to("other")
+        os.utime(slot, ns=(timestamp, timestamp), follow_symlinks=False)
+        record["moves"]["lib/l"][1] = slot.lstat().st_ino
+        self.rewrite(record)
+        self.deny(recover_empty, self.pkgs)
+
+    def test_messages_come_from_archives(self):
+        record = self.commit()
+        record["messages"] = ["forged"]
+        self.rewrite(record)
+        result = recover_empty(self.root, self.pkgs)
+        self.check(result)
+        self.assertNotIn("forged", result.messages)
+
+    def test_conflicts_and_lock(self):
+        other = [archive(self.base / "other", [("s", "different")], name="other")]
+        self.deny(apply, self.pkgs + other)
+        with locked(self.root):
+            self.deny(apply, self.pkgs)
+        file = self.root / "s"
+        file.touch()
+        self.deny(apply, self.pkgs)
+        file.unlink()
+        apply(self.root, other)
+        self.deny(apply, self.pkgs)
+        file.unlink()
+        self.deny(apply, self.pkgs)  # still owned in the database
+
+    def test_missing_backup(self):
+        pkg = archive(self.base / "backup", [("s", "default")], extra="backup = s\nbackup = absent\n")
+        apply(self.root, [pkg], no_extract=["s"])
+        text = (self.root / ITEM / "files").read_text()
+        self.assertIn("s\t(null)\nabsent\t(null)\n", text)
+        apply(self.root, [], remove=["sample"])
+        self.assertFalse((self.root / ITEM).exists())
+
+    def test_xz(self):
+        path, _ = self.pkgs[0]
+        path.write_bytes(lzma.compress(path.read_bytes()))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.deny(apply, self.pkgs)
+        self.check(apply(self.root, [(path, digest)], require_empty=True))
+
+    def test_surviving_renames(self):
+        # Simulate arbitrary durable subsets after a crash, including a
+        # published hard link whose regular source is still in the stage.
+        for mask in range(16):
+            with self.subTest(mask=mask):
+                self.root = self.base / str(mask)
+                self.root.mkdir()
+                self.stage, self.log = self.root / STAGE, self.root / LOG
+                record = self.commit()
+                (self.root / "lib").mkdir()
+                for bit, path in enumerate(("lib/h", "lib/l", "s", "lib/p")):
+                    if mask & (1 << bit):
+                        (self.stage / record["moves"][path][0]).rename(self.root / path)
+                self.check(recover_empty(self.root, self.pkgs))
+
+
+if __name__ == "__main__":
+    unittest.main()
