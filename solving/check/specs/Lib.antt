@@ -1,0 +1,66 @@
+from RattleGenerated.Prelude use
+  Bool, List, [], cond, eqb, false, true, ℕ, not, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, refl
+from Rattle.check.types use Need, Node
+
+abbrev pub member : List ℕ → ℕ → Bool
+member [] _ = false
+member (x ∷ xs) k = eqb x k || member xs k
+
+abbrev pub overlap : List ℕ → List ℕ → Bool
+overlap [] _ = false
+overlap (x ∷ xs) ys = member ys x || overlap xs ys
+
+abbrev pub uses : List Need → ℕ → Bool
+uses [] _ = false
+uses (d ∷ ds) k = member d.providers k || uses ds k
+
+abbrev pub edge : List Node → ℕ → ℕ → Bool
+edge [] _ _ = false
+edge (n ∷ ns) a b = (eqb n.id a && n.incoming && uses n.needs b) || edge ns a b
+
+abbrev pub walk : List Node → ℕ → List ℕ → ℕ → Bool
+walk _ a [] b = eqb a b
+walk graph a (x ∷ xs) b = edge graph a x && walk graph x xs b
+
+abbrev pub returns : List Node → List ℕ → List ℕ → ℕ → Bool
+returns _ _ [] _ = false
+returns graph choices (x ∷ xs) user = member choices x && walk graph x xs user
+
+abbrev pub cycle : List Node → Need → ℕ → Bool
+cycle graph d user = returns graph d.providers d.path user
+
+abbrev pub ordered : List Node → List Need → List ℕ → ℕ → Bool
+ordered _ [] _ _ = true
+ordered graph (d ∷ ds) earlier user =
+  (overlap d.providers earlier || cycle graph d user) && ordered graph ds earlier user
+
+abbrev pub closed : List Need → List ℕ → Bool
+closed [] _ = true
+closed (d ∷ ds) all = overlap d.providers all && closed ds all
+
+abbrev pub justified : List Node → ℕ → Bool
+justified [] _ = false
+justified (n ∷ ns) old = (n.incoming && member n.replaces old) || justified ns old
+
+abbrev pub removals : List Node → List ℕ → Bool
+removals _ [] = true
+removals graph (x ∷ xs) = justified graph x && removals graph xs
+
+abbrev pub ids : List Node → List ℕ
+ids [] = []
+ids (n ∷ ns) = n.id ∷ ids ns
+
+abbrev pub review : List Node → List ℕ → List ℕ → List Node → Bool
+review _ _ _ [] = true
+review graph all earlier (n ∷ ns) =
+  not (member earlier n.id) && not (overlap n.conflicts all) && closed n.needs all &&
+  (not n.incoming || ordered graph n.needs earlier n.id) &&
+  review graph all (earlier ++ [ n.id ]) ns
+
+abbrev pub valid : List Node → List ℕ → Bool
+valid graph old = removals graph old && review graph (ids graph) [] graph
+
+empty-ok : valid [] [] ≡ true
+empty-ok = refl
+orphan : valid [] [ 1 ] ≡ false
+orphan = refl
