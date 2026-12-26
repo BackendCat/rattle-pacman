@@ -12,9 +12,9 @@ The definitions are part of the review surface. A mistaken grammar can be implem
 | [Documents](../reading/metadata/src/lib.rt) and [grammar](../reading/metadata/specs/Lib.antt) | The byte fold accepts exactly the specified headers or assignments, keeps values in order and processes the last line even without a final newline. |
 | [Paths and escapes](../reading/metadata/specs/Lib.antt) | The path state machine rejects empty, dot and parent components and control bytes, and the escape decoder requires three octal digits encoding one byte. |
 | [Fields](../reading/fields/src/lib.rt) and [mapping](../reading/fields/specs/Lib.antt) | Selection keeps repeated values in order, projects the first scalar and takes installed backups from the separate files document. |
-| [Mtree](../reading/mtree/src/lib.rt) and [rules](../reading/mtree/specs/Lib.antt) | Line splitting precedes escape decoding, the first equals sign separates key and value, and changes replace or remove the corresponding defaults. |
+| [Mtree](../reading/mtree/src/lib.rt) and [rules](../reading/mtree/specs/Lib.antt) | For a supplied attribute, the first equals sign separates key and value, and changes replace or remove the corresponding defaults. |
 | [Plan checker](../solving/verify/specs/Lib.antt) | Accepted IDs meet the stated root, uniqueness, dependency, conflict, replacement and order conditions, including evidence for cycles. |
-| [Placement](../placing/RECOVERY.md) | Given one surviving name per pending slot, the proved slot rule completes a rename on replay and makes no further move on a second replay. |
+| [Placement](../placing/RECOVERY.md) | In the two-name model with one surviving name per slot and atomic rename, [replay_all](../placing/restart/proofs/Lib.antt) establishes that replay finishes the move and a second replay selects Done. |
 
 ## From data to answers
 

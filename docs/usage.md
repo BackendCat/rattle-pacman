@@ -43,6 +43,9 @@ file URLs. A local `file:///absolute/path` also works for the package directory.
 This output says nothing about the presence or authenticity of the archives.
 
 - `-Si` prints repository information. `-Ss` searches metadata. `-Ssq` prints names.
+  When a name is missing, `-Si` still prints the found records. Each missing package and
+  each unknown repository contributes one error. Keep batches small to avoid status wraparound.
+  See [search syntax](../solving/README.md) for literal names and ASCII regular expressions.
 - `-Sp` plans explicit targets, groups and dependencies. Give `--root DIR` for installed state.
   Add `--needed` to skip ties. `-Sup` requires an installed root and includes upgrades.
   Use `--ignore` or `--ignoregroup` for comma-separated patterns.
@@ -55,7 +58,8 @@ This output says nothing about the presence or authenticity of the archives.
   `%s` compressed size and `%u` URL. The list codes `%C %D %G %H %L %M %O %P %R`
   select check dependencies, dependencies, groups, conflicts, licenses, build dependencies,
   optional dependencies, provisions and replacements. Unknown codes and `%%` pass through.
-  Text from records is inserted once. Do not feed the result to a shell.
+  Size is independent of cache contents. Pacman can report zero when a cached package
+  needs no download. Text from records is inserted once. Do not feed the result to a shell.
 
 ## Empty install
 
@@ -72,7 +76,9 @@ Repository databases themselves receive no signature or freshness check. The cal
 is responsible for obtaining and pinning them. Plan selection can be influenced
 by missing or stale records even with authentic archives.
 
-With those inputs in the working directory, choose a new directory for each build.
+With those inputs in the working directory, start a single shell with `fakeroot -- /bin/bash`.
+Stay in that shell for the command, any retry and the final check. Choose a new
+directory for each build.
 The following writes to `image/` and `work/`. Keep space for the compressed archives,
 staged payload and generated database. Hooks, scriptlets and ldconfig do not run.
 
@@ -106,7 +112,10 @@ the writer rechecks the completed tree before returning the status. The summary
 distinguishes these outcomes. See [write ordering](../placing/RECOVERY.md).
 
 Preserve the root if checks fail. Recovery requires read access to installed files,
-including staged copies. Execute-only files can prevent this under an ordinary account.
+including staged copies. The writer refuses execute-only
+files up front when an ordinary account would be unable to reread them.
+Hard links must resolve within their archive to a regular file. Forward references
+work here even when pacman skips them. Directories require owner read and search access.
 If access cannot be retained, use a new empty destination and rebuild. Never edit
 a journal to force acceptance or run recovery on someone else's tree.
 A forced stop can leave copies in `work/rattle-pacman-*`. Inspect that private

@@ -75,7 +75,8 @@ Queries and plans print to standard output without changing the image.
 | `--repo core=core.db --root DIR -Sup` | Proposed upgrade files |
 
 A missing query root gives `rattle-pacman: local queries require --root DIR`.
-Success returns 0. Failed lookups or checks return 1. Ownership queries count failed paths.
+Success returns 0. Most lookup and check failures return 1. Like pacman, `-Qo` counts failed paths
+and `-Si` counts lookup errors. Shell exit codes wrap at 256. Use small batches and check stderr.
 Invalid command syntax can return 2.
 
 ## Build a disposable image
