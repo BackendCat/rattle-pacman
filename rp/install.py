@@ -49,7 +49,7 @@ def _stage(p, folder, stage, keyring):
     if not re.fullmatch("[0-9a-f]{64}", expected):
         raise ValueError(f"invalid SHA-256 for {name}")
     size = int(_one(p.fields, "CSIZE"))
-    if not 0 < size <= 1536 << 20:
+    if not 0 < size <= 512 << 20:
         raise ValueError(f"unsupported compressed size for {name}")
     h = hashlib.sha256()
     with regular(folder / name) as source, dest.open("xb") as out:
