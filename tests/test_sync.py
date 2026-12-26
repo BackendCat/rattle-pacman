@@ -2,7 +2,10 @@
 from pathlib import Path
 import sys
 from contextlib import redirect_stderr
-from io import StringIO
+from io import BytesIO, StringIO
+import subprocess
+import tarfile
+from tempfile import TemporaryDirectory
 import warnings
 from types import SimpleNamespace
 import unittest
@@ -33,6 +36,27 @@ class Sync(unittest.TestCase):
             self.assertEqual(search(repos, ["^[[:digit:]]"]), [])
             with self.assertRaises(Refusal):
                 search(repos, ["[[:unknown:]]"])
+
+    def test_plan_punctuation_through_cli(self):
+        cli = Path(__file__).resolve().parents[1] / "rattle-pacman"
+        name, version = "note+@_7", "3!beta-1"
+        filename = f"{name}-{version}-any.pkg.tar.xz"
+        data = (f"%NAME%\n{name}\n\n%VERSION%\n{version}\n\n%ARCH%\nany\n\n"
+                f"%FILENAME%\n{filename}\n").encode()
+        with TemporaryDirectory() as folder:
+            db = Path(folder) / "local.db"
+            with tarfile.open(db, "w:gz") as output:
+                header = tarfile.TarInfo(f"{name}-{version}/desc")
+                header.size = len(data)
+                output.addfile(header, BytesIO(data))
+            for options, expected in ((["-Sp", name], filename),
+                                      (["-Sp", "--print-format", "%r/%n %v", "test/" + name],
+                                       "test/" + name + " " + version),
+                                      (["-Ssq", name], name), (["-Ssq", "[[:digit:]]"], name)):
+                cmd = [cli, "--repo", f"test={db}", *options]
+                got = subprocess.run(cmd, capture_output=True, timeout=10)
+                self.assertEqual((got.returncode, got.stdout, got.stderr),
+                                 (0, (expected + "\n").encode(), b""), options)
 
     def test_format(self):
         name = "note+@_7-3!beta-1-any.pkg.tar.zst"
