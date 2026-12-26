@@ -158,6 +158,16 @@ class Recovery(unittest.TestCase):
         file.unlink()
         self.deny(apply, self.pkgs)  # still owned in the database
 
+    def test_version(self):
+        for version in ("3@beta-1", "3!beta-1", "0:2+git~2-1.2", "%rc-1"):
+            pkg = archive(self.base / "sample", [], version=version)
+            apply(self.root, [pkg])
+            self.assertTrue((self.root / "var/lib/pacman/local" / ("sample-" + version)).is_dir())
+        for version in ("a:b-1", "3-rc-1", "3=5-1", "3<beta-1", "3>rc-1", "3/rc-1",
+                        "3 rc-1", "3-1.2.3"):
+            pkg = archive(self.base / "sample", [], version=version)
+            self.deny(apply, [pkg])
+
     def test_missing_backup(self):
         pkg = archive(self.base / "backup", [("s", "default")], extra="backup = s\nbackup = absent\n")
         apply(self.root, [pkg], no_extract=["s"])

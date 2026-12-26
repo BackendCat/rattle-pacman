@@ -30,7 +30,7 @@ class Package:
 
 def identity(name, version):
     require(re.fullmatch(r"[a-zA-Z0-9_@+][a-zA-Z0-9._@+-]*", name)
-            and re.fullmatch(r"(?:[0-9]+:)?[a-zA-Z0-9_.+~@]+-[0-9]+(?:\.[0-9]+)*", version),
+            and re.fullmatch(r"(?:[0-9]+:)?(?:(?![:/<>\-=])[!-~])+-[0-9]+(?:\.[0-9]+)?", version),
             f"Invalid package identity {name!r} {version!r}")
     return check(name + "-" + version)
 
@@ -42,7 +42,7 @@ def parse(data):
             continue
         key, sep, value = line.partition(" = ")
         require(sep and re.fullmatch("[a-z0-9_]+", key) and value and
-                not any(c in value for c in "\r\0") and not value.startswith("%"),
+                not any(c in value for c in "\r\0") and (key == "pkgver" or not value.startswith("%")),
                 "Invalid .PKGINFO record")
         fields.setdefault(key, []).append(value)
     for key in ("pkgname", "pkgver", "arch", "size"):
