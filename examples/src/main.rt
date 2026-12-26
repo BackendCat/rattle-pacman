@@ -1,0 +1,29 @@
+//! Read an unpacked .PKGINFO and test a requirement against its own name.
+//! This example does not consider provision aliases.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use std::io::{Read, Write};
+
+fn main() {
+    let mut bytes = Vec::new();
+    std::io::stdin().read_to_end(&mut bytes).unwrap();
+    let Some(rows) = metadata::document(&bytes, false) else {
+        eprintln!("Malformed .PKGINFO");
+        std::process::exit(1);
+    };
+    let record = fields::pkginfo(&rows);
+    if fields::values(&rows, b"pkgname", false).len() != 1
+        || fields::values(&rows, b"pkgver", false).len() != 1
+        || !fields::package_name(&record.name) || !fields::package_version(&record.version) {
+        eprintln!("Missing, repeated or invalid package name or version");
+        std::process::exit(1);
+    }
+    let requirement = version::relation(b"reader>=2").unwrap();
+    let satisfied = version::satisfies(&requirement, &record.name, Some(&record.version));
+    let mut out = std::io::stdout().lock();
+    out.write_all(&record.name).unwrap();
+    out.write_all(b" ").unwrap();
+    out.write_all(&record.version).unwrap();
+    writeln!(out, " satisfies reader>=2: {}", satisfied).unwrap();
+}

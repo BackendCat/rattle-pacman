@@ -1,5 +1,7 @@
 # Using rattle-pacman
 
+[Read](#read-an-archive-or-a-database) | [Compare](#compare-versions-and-requirements) | [Plan](#plan-without-installing) | [Place](#empty-install) | [Library](#library-entry-points)
+
 Use the [build instructions](../README.md#install) first. Run from the checkout.
 Use a stable snapshot and an unprivileged account. No command downloads packages.
 The CLI uses C-style labels and UTC. Set `LC_ALL=C TZ=UTC` for comparisons.
@@ -134,6 +136,24 @@ is `[epoch:]pkgver-pkgrel`. The upstream part uses printable non-space ASCII exc
 `:`, `/`, `-`, `<`, `>` and `=`. A relation can have a shorter comparison value.
 `metadata::document` retains repeated assignments and unknown keys.
 See [proof scope](guarantees.md) for the byte grammars and source files.
+
+The [Rattle example](../examples/src/main.rt) tests the actual package name against
+`reader>=2`. It checks for exactly one name and version. It ignores aliases and other
+package requirements. The example reads the whole input, so give it a small,
+already decompressed document. After the default build, try two releases.
+
+```sh
+printf 'pkgname = reader\npkgver = 1.9-1\n' | ./bazel-bin/examples/inspect
+printf 'pkgname = reader\npkgver = 1:1.9-1\n' | ./bazel-bin/examples/inspect
+```
+
+```text
+reader 1.9-1 satisfies reader>=2: false
+reader 1:1.9-1 satisfies reader>=2: true
+```
+
+The epoch in the second record changes the answer. A false comparison prints
+`false` and exits successfully. A malformed document exits 1.
 
 The Python adapters expect a built checkout on the import path.
 

@@ -49,7 +49,7 @@ git -C .cache/upstream checkout --detach 3237c1496bb7566637d2bacf51c67d8c984d4e5
 
 If that exact toolchain is already built, link its checkout at `.cache/upstream` instead.
 It must contain `antt/`, `x86-model/` and `rattle/build/rattle`.
-Then build the three executables, run the local tests and try the [example](#example).
+Then build the executables, run the local tests and try the [example](#example).
 The default build checks the Rattle library proofs.
 
 ```sh
@@ -112,7 +112,7 @@ The [ALPM project](https://alpm.archlinux.page/) offers Rust libraries for Arch 
 
 ## Documentation
 
-- [Usage](docs/usage.md) covers the library, commands, input limits and recovery.
+- [Usage](docs/usage.md) covers commands, input limits, recovery and a runnable Rattle example.
 - [Guarantees](docs/guarantees.md) separates proved properties from tests.
 - [Comparison](docs/testing.md) explains how to repeat the measurements.
 - [Planning](solving/README.md) describes providers, cycles and refusals.
