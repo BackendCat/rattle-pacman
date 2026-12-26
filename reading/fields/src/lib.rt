@@ -117,3 +117,78 @@ pub fn installed(desc: &[u8], files: &[u8]) -> Option<Record>
     }
     Some(result)
 }
+
+fn decimal(b: u8) -> bool
+    ensures { result ≡ specs.decimal b }
+{
+    b >= b'0' && b <= b'9'
+}
+
+fn allowed(b: u8, first: bool) -> bool
+    ensures { result ≡ specs.allowed b first }
+{
+    decimal(b) || (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z')
+        || b == b'+' || b == b'_' || b == b'@'
+        || (!first && (b == b'-' || b == b'.'))
+}
+
+/// The package name grammar excludes leading dots and hyphens.
+pub fn package_name(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.package_name bytes.now }
+{
+    let mut first = true;
+    for &b in bytes {
+        if !allowed(b, first) { return false; }
+        first = false;
+    }
+    !first
+}
+
+#[derive(Clone, Copy)]
+enum State { Start, Number, Colon, Body, Dash, Release, Dot, Subrelease, Invalid }
+
+fn upstream(b: u8) -> bool
+    ensures { result ≡ specs.upstream b }
+{
+    b >= 33 && b <= 126 && b != b':' && b != b'/' && b != b'-'
+        && b != b'<' && b != b'=' && b != b'>'
+}
+
+fn next(s: State, b: u8) -> State
+    ensures { result ≡ specs.next s b }
+{
+    match s {
+        State::Start | State::Number => {
+            if decimal(b) { State::Number }
+            else if matches!(s, State::Number) && b == b':' { State::Colon }
+            else if matches!(s, State::Number) && b == b'-' { State::Dash }
+            else if upstream(b) { State::Body }
+            else { State::Invalid }
+        }
+        State::Colon | State::Body => {
+            if matches!(s, State::Body) && b == b'-' { State::Dash }
+            else if upstream(b) { State::Body }
+            else { State::Invalid }
+        }
+        State::Dash | State::Release => {
+            if decimal(b) { State::Release }
+            else if matches!(s, State::Release) && b == b'.' { State::Dot }
+            else { State::Invalid }
+        }
+        State::Dot | State::Subrelease => {
+            if decimal(b) { State::Subrelease } else { State::Invalid }
+        }
+        State::Invalid => State::Invalid,
+    }
+}
+
+/// Complete package version. A dependency bound may omit the release.
+pub fn package_version(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.package_version bytes.now }
+{
+    let mut state = State::Start;
+    for &b in bytes {
+        state = next(state, b);
+    }
+    matches!(state, State::Release | State::Subrelease)
+}

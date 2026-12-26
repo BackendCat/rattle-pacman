@@ -1,11 +1,22 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from RattleGenerated.Prelude use ◌≡◌, ◌++◌, false, []
-from Rattle.fields.crate.given use values-given
-from Rattle.fields.specs use column
+from RattleGenerated.Prelude use ◌≡◌, ◌++◌, true, false, []
+from Rattle.fields.crate.given use values-given, package_name-given, package_version-given
+from Rattle.fields.specs use column, name_tail, consume
+from Rattle.fields.types.State use Start
 
 abbrev pub values {𝓁} : values-given {𝓁, _}
 values = record {
   loop-row = λ n. column n.row-iterator n.key.now n.sections n.selected n.out ≡
     column n.rows.now n.key.now n.sections false [];
+}
+
+abbrev pub package_name {𝓁} : package_name-given {𝓁, _}
+package_name = record {
+  loop-b = λ n. name_tail n.b-iterator n.first ≡ name_tail n.bytes.now true;
+}
+
+abbrev pub package_version {𝓁} : package_version-given {𝓁, _}
+package_version = record {
+  loop-b = λ n. consume n.state n.b-iterator ≡ consume Start n.bytes.now;
 }

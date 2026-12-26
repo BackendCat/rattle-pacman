@@ -1,5 +1,7 @@
+from Rattle.fields.types use State
+from Rattle.fields.types.State use Start, Number, Colon, Body, Dash, Release, Dot, Subrelease, Invalid
 from RattleGenerated.Prelude use
-  Bool, List, [], cond, eqb, length, false, true, ℕ, not, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, refl
+  Bool, leb, List, [], cond, eqb, length, false, true, ℕ, not, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, refl
 from Rattle.metadata.types use Row
 pub from Rattle.metadata.specs use document
 from RattleGenerated.Prelude use Option, Some, None
@@ -118,3 +120,41 @@ installed (Some desc) (Some files) = Some (record (local desc) {
   backup = column files [ 66, 65, 67, 75, 85, 80 ] true false [];
 })
 installed _ _ = None
+
+
+-- alpm-package-name(7), with ASCII letters and digits.
+abbrev pub decimal : ℕ → Bool
+decimal b = leb 48 b && leb b 57
+abbrev pub allowed : ℕ → Bool → Bool
+allowed b first = decimal b || (leb 65 b && leb b 90) || (leb 97 b && leb b 122)
+  || eqb b 43 || eqb b 95 || eqb b 64 || (not first && (eqb b 45 || eqb b 46))
+abbrev pub name_tail : Bytes → Bool → Bool
+name_tail [] first = not first
+name_tail (b ∷ bs) first = allowed b first && name_tail bs false
+abbrev pub package_name : Bytes → Bool
+package_name bs = name_tail bs true
+
+-- alpm-epoch(7), printable alpm-pkgver(7), alpm-pkgrel(7).
+-- Number is an initial run of decimal digits which might still be an epoch.
+abbrev pub upstream : ℕ → Bool
+upstream b = leb 33 b && leb b 126 && not (eqb b 58 || eqb b 47 || eqb b 45
+  || eqb b 60 || eqb b 61 || eqb b 62)
+abbrev pub next : State → ℕ → State
+next Start b = cond (decimal b) Number (cond (upstream b) Body Invalid)
+next Number b = cond (eqb b 58) Colon (cond (eqb b 45) Dash (cond (decimal b) Number (cond (upstream b) Body Invalid)))
+next Colon b = cond (upstream b) Body Invalid
+next Body b = cond (eqb b 45) Dash (cond (upstream b) Body Invalid)
+next Dash b = cond (decimal b) Release Invalid
+next Release b = cond (eqb b 46) Dot (cond (decimal b) Release Invalid)
+next Dot b = cond (decimal b) Subrelease Invalid
+next Subrelease b = cond (decimal b) Subrelease Invalid
+next Invalid _ = Invalid
+abbrev pub accept : State → Bool
+accept Release = true
+accept Subrelease = true
+accept _ = false
+abbrev pub consume : State → Bytes → Bool
+consume s [] = accept s
+consume s (b ∷ bs) = consume (next s b) bs
+abbrev pub package_version : Bytes → Bool
+package_version bs = consume Start bs
