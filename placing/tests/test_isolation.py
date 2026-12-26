@@ -150,7 +150,12 @@ class Isolation(unittest.TestCase):
         self.outside = self.base / "outside"
         self.outside.mkdir()
         self.guard = self.outside / "guard"
-        self.guard.write_text("unchanged")
+        # On shared builders, closing a newly written file can trigger
+        # unrelated opens. Finish the write now and close after all watches
+        # for this test have been removed. Other readers still see the bytes.
+        guard = self.guard.open("xb", buffering=0)
+        self.addCleanup(guard.close)
+        self.assertEqual(9, guard.write(b"unchanged"))
 
     def pkg(self, entries=GOOD, **meta):
         path = self.base / (str(len(list(self.base.glob("*.pkg.tar")))) + ".pkg.tar")
@@ -175,6 +180,11 @@ class Isolation(unittest.TestCase):
     def test_control(self):
         self.seed()
         self.assertEqual(self.guard.read_text(), "unchanged")
+
+    def test_watch_detects_guard_read(self):
+        with self.assertRaisesRegex(AssertionError, "outside.*guard.*0x1"):
+            with untouched(self.base):
+                self.guard.read_bytes()
 
     def test_archive_paths(self):
         paths = [TARGET, str(self.guard), "dir/../../outside/guard", "./" + TARGET,
