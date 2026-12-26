@@ -162,7 +162,7 @@ def _info(package, matches, required=(), optional=(), *, repo=None, archive=None
         if archive is not None:
             row("Signatures", "Not checked" if Path(str(archive) + ".sig").exists() else "None")
     else:
-        methods = ["sha256"] if "SHA256SUM" in fields else ["md5"] if "MD5SUM" in fields else []
+        methods = [k for k in ("md5", "sha256") if k.upper() + "SUM" in fields]
         if "PGPSIG" in fields:
             methods.append("pgp")
         row("Validated By", _validation(methods))

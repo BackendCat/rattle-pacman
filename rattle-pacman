@@ -13,6 +13,19 @@ def main(argv):
         return 0
     if argv[:1] == ["satisfies"] and len(argv) in (3, 4):
         return int(not engine.satisfies_many([(argv[1], argv[2], argv[3] if len(argv) == 4 else None)])[0])
+    if argv[:1] == ["install-empty"]:
+        from rp import sync
+        return sync.main(argv[1:], install=True)
+    if any(a == "--sync" or a.startswith("-S") for a in argv):
+        from rp import sync
+        return sync.main(argv)
+    if argv in ([], ["--help"], ["-h"]):
+        print("rattle-pacman vercmp A B | satisfies EXPR NAME [VERSION]")
+        print("rattle-pacman --root DIR -Q[i|l|o|k] [TARGET ...]")
+        print("rattle-pacman -Qp[i|l] ARCHIVE ...")
+        print("rattle-pacman --repo NAME=DB -S[i|s|p|up] [TARGET ...]")
+        print("rattle-pacman install-empty DIR --repo NAME=DB --keyring FILE --packages DIR TARGET ...")
+        return int(not argv)
     return query.main(argv)
 
 
