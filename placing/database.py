@@ -62,8 +62,10 @@ def local(root):
         backups = {}
         for row in content.get("BACKUP", []):
             path, _, digest = row.partition("\t")
-            require(files.get(path) is False and path not in backups and
-                    re.fullmatch("[a-f0-9]{32}", digest), f"Invalid backup record at {path!r}")
+            payload(path)
+            require(path not in backups and
+                    (digest == "(null)" or files.get(path) is False and re.fullmatch("[a-f0-9]{32}", digest)),
+                    f"Invalid backup record at {path!r}")
             backups[path] = digest
         packages[name] = Installed(folder, files, backups, fields.get("REASON") == ["1"], records)
     return packages
@@ -74,7 +76,7 @@ def encode(fields):
                    for key, values in fields.items() if values).encode("utf-8", "surrogateescape")
 
 
-def records(pkg, dependency, now):
+def records(pkg, dependency, now, skip):
     keys = {
         "NAME": "pkgname", "VERSION": "pkgver", "BASE": "pkgbase", "DESC": "pkgdesc",
         "GROUPS": "group", "URL": "url", "ARCH": "arch", "BUILDDATE": "builddate",
@@ -91,7 +93,10 @@ def records(pkg, dependency, now):
     # Signature verification is external, as with pacman -U after separate gpgv.
     fields["VALIDATION"] = ["none"]
     names = sorted((p + "/" if e.kind == "dir" else p for p, e in pkg.files.items()), key=os.fsencode)
-    backups = [p + "\t" + md5(pkg.files[p].data) for p in pkg.fields.get("backup", [])]
+    backups = []
+    for p in pkg.fields.get("backup", []):
+        digest = md5(pkg.files[p].data) if p in pkg.files and p not in skip else "(null)"
+        backups.append(p + "\t" + digest)
     yield "desc", Entry(data=encode(fields), ns=now)
     yield "files", Entry(data=encode({"FILES": names, "BACKUP": backups}), ns=now)
     for key in (".MTREE", ".INSTALL", ".CHANGELOG"):
@@ -99,7 +104,7 @@ def records(pkg, dependency, now):
             yield key[1:].lower(), pkg.meta[key]
 
 
-def database(root, plan, old, retired, incoming, dependencies, now):
+def database(root, plan, old, retired, incoming, dependencies, now, skip):
     if root.stat(VERSION) is None:
         plan.put[VERSION] = Entry(data=b"9\n", ns=now)
     for name in retired:
@@ -112,7 +117,7 @@ def database(root, plan, old, retired, incoming, dependencies, now):
         folder = DB + "/" + identity(pkg.name, pkg.version)
         plan.prune.discard(folder)
         dependency = pkg.name in dependencies or (pkg.name in old and old[pkg.name].dependency)
-        for record, entry in records(pkg, dependency, now):
+        for record, entry in records(pkg, dependency, now, skip):
             path = folder + "/" + record
             require(path in plan.unlink or root.stat(path) is None, f"Database conflict at {path!r}")
             plan.unlink.discard(path)

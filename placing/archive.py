@@ -143,7 +143,7 @@ def package(path, expected, messages, remaining):
     identity(name, version)
     backups = {payload(x) for x in fields.get("backup", ())}
     for x in backups:
-        require(x in files and files[x].kind == "file", f"Missing regular backup {x!r}")
+        require(x not in files or files[x].kind == "file", f"Non-regular backup {x!r}")
     for x, e in files.items():
         if e.kind == "hard":
             require(e.target in files and files[e.target].kind == "file",
