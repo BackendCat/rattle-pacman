@@ -102,7 +102,7 @@ def archive(path, entries, *, name="sample", version="1-1", extra="", directory_
         elif isinstance(value, tuple):
             t.type, t.linkname = value
             t.mode = 0o777
-            fields = f"type=link link={t.linkname}" if t.issym() else "type=file"
+            fields = f"type=link mode=777 link={t.linkname}" if t.issym() else "type=file"
         else:
             if isinstance(value, dict):
                 t.pax_headers = value
