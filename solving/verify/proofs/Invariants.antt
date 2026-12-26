@@ -1,0 +1,71 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.verify.specs as s
+from Rattle.verify.crate.given use member-given, unique-given, split-given, join-given, copy_many-given, collect-given, catalogue-given, providers-given, needs-given,
+  blocked-given, conflict-given, replaces-given, outgoing-given, project-given, retired-given
+from RattleGenerated.Prelude use ◌≡◌, [], ◌++◌
+
+abbrev pub collect {𝓁} : collect-given {𝓁, _}
+collect = record {
+  loop-raw = λ n. n.out.old ++ s.aliases n.entry.now.id n.raw-iterator ≡ n.args.out.old ++ s.offers n.entry.now;
+}
+abbrev pub catalogue {𝓁} : catalogue-given {𝓁, _}
+catalogue = record {
+  loop-entry = λ n. n.out ++ s.catalogue n.entry-iterator ≡ s.catalogue n.rows.now;
+}
+abbrev pub providers {𝓁} : providers-given {𝓁, _}
+providers = record {
+  loop-offer = λ n. n.out ++ s.providers n.offer-iterator n.r.now ≡ s.providers n.all.now n.r.now;
+}
+abbrev pub needs {𝓁} : needs-given {𝓁, _}
+needs = record {
+  loop-dep = λ n. n.out ++ s.needs n.all.now n.dep-iterator n.rest.now ≡ s.needs n.all.now n.raw.now n.paths.now;
+}
+abbrev pub blocked {𝓁} : blocked-given {𝓁, _}
+blocked = record {
+  loop-offer = λ n. s.blocked n.offer-iterator n.id n.r.now ≡ s.blocked n.all.now n.id n.r.now;
+}
+abbrev pub conflict {𝓁} : conflict-given {𝓁, _}
+conflict = record {
+  loop-item = λ n. s.conflict n.all.now n.id n.item-iterator ≡ s.conflict n.all.now n.id n.raw.now;
+}
+abbrev pub replaces {𝓁} : replaces-given {𝓁, _}
+replaces = record {
+  loop-item = λ n. s.replaces n.item-iterator n.prior.now ≡ s.replaces n.raw.now n.prior.now;
+}
+abbrev pub outgoing {𝓁} : outgoing-given {𝓁, _}
+outgoing = record {
+  loop-prior = λ n. n.out ++ s.outgoing n.row.now n.prior-iterator ≡ s.outgoing n.row.now n.old.now;
+}
+abbrev pub project {𝓁} : project-given {𝓁, _}
+project = record {
+  loop-e = λ n. n.nodes ++ s.project n.e-iterator n.all.now n.old.now ≡ s.project n.rows.now n.all.now n.old.now;
+}
+abbrev pub retired {𝓁} : retired-given {𝓁, _}
+retired = record {
+  loop-prior = λ n. n.ids ++ s.retired n.prior-iterator ≡ s.retired n.old.now;
+}
+
+abbrev pub copy_many {𝓁} : copy_many-given {𝓁, _}
+copy_many = record {
+  loop-item = λ n. n.out ++ n.item-iterator ≡ n.rows.now;
+}
+
+abbrev pub member {𝓁} : member-given {𝓁, _}
+member = record {
+  loop-id = λ n. s.member n.id-iterator n.key ≡ s.member n.ids.now n.key;
+}
+abbrev pub unique {𝓁} : unique-given {𝓁, _}
+unique = record {
+  loop-id = λ n. s.unique n.seen n.id-iterator ≡ s.unique [] n.ids.now;
+}
+abbrev pub split {𝓁} : split-given {𝓁, _}
+split = record {
+  loop-item = λ n. (n.kept ++ s.kept n.remove.now n.item-iterator ≡ s.kept n.remove.now n.args.before)
+    × (n.old ++ s.removed n.remove.now n.item-iterator ≡ s.removed n.remove.now n.args.before);
+}
+abbrev pub join {𝓁} : join-given {𝓁, _}
+join = record {
+  loop-item = λ n. n.kept ++ s.incoming n.item-iterator ≡ n.args.kept ++ s.incoming n.args.install;
+}

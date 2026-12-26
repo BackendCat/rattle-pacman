@@ -1,0 +1,145 @@
+from RattleGenerated.Prelude use
+  Bool, List, Option, Some, None, [], cond, eqb, false, true, ℕ, not, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, refl
+from Rattle.verify.types use Entry, Old, Offer
+from Rattle.check.types use Need, Node
+pub from Rattle.check.specs use valid, member
+from Rattle.record.types use Record
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.version.types use Op, Relation
+from Rattle.version.types.Op use Any, Eq
+from Rattle.version.specs use relation, matches
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub provision : ℕ → Relation → Op → List Offer
+provision k p Eq = [ record { id = k; name = p.name; version = p.version; versioned = true } ]
+provision k p Any = [ record { id = k; name = p.name; version = p.version; versioned = false } ]
+provision _ _ _ = []
+
+abbrev pub virtual : ℕ → Option Relation → List Offer
+virtual _ None = []
+virtual k (Some p) = provision k p p.op
+
+abbrev pub aliases : ℕ → List Bytes → List Offer
+aliases _ [] = []
+aliases k (x ∷ xs) = virtual k (relation x) ++ aliases k xs
+
+abbrev pub primary : Entry → Offer
+primary e = record { id = e.id; name = e.row.name; version = e.row.version; versioned = true }
+
+abbrev pub offers : Entry → List Offer
+offers e = primary e ∷ aliases e.id e.row.provides
+
+abbrev pub catalogue : List Entry → List Offer
+catalogue [] = []
+catalogue (e ∷ es) = offers e ++ catalogue es
+
+abbrev pub meets : Relation → Offer → Bool
+meets r o = matches r o.name (cond o.versioned (Some o.version) None)
+
+abbrev pub providers : List Offer → Relation → List ℕ
+providers [] _ = []
+providers (o ∷ os) r = cond (meets r o) [ o.id ] [] ++ providers os r
+
+abbrev pub options : List Offer → Option Relation → List ℕ
+options _ None = []
+options os (Some r) = providers os r
+
+abbrev pub head : List (List ℕ) → List ℕ
+head [] = []
+head (x ∷ _) = x
+
+abbrev pub tail : List (List ℕ) → List (List ℕ)
+tail [] = []
+tail (_ ∷ xs) = xs
+
+abbrev pub needs : List Offer → List Bytes → List (List ℕ) → List Need
+needs _ [] _ = []
+needs os (d ∷ ds) ps =
+  record { providers = options os (relation d); path = head ps } ∷ needs os ds (tail ps)
+
+abbrev pub blocked : List Offer → ℕ → Relation → Bool
+blocked [] _ _ = false
+blocked (o ∷ os) k r = (not (eqb o.id k) && meets r o) || blocked os k r
+
+abbrev pub excludes : List Offer → ℕ → Option Relation → Bool
+excludes _ _ None = true
+excludes os k (Some r) = blocked os k r
+
+abbrev pub conflict : List Offer → ℕ → List Bytes → Bool
+conflict _ _ [] = false
+conflict os k (d ∷ ds) = excludes os k (relation d) || conflict os k ds
+
+abbrev pub allows : Option Relation → Old → Bool
+allows None _ = false
+allows (Some r) o = matches r o.name (Some o.version)
+
+abbrev pub replaces : List Bytes → Old → Bool
+replaces [] _ = false
+replaces (r ∷ rs) o = allows (relation r) o || replaces rs o
+
+abbrev pub outgoing : Record → List Old → List ℕ
+outgoing _ [] = []
+outgoing r (o ∷ os) =
+  cond (list_eq eqb r.name o.name || replaces r.replaces o) [ o.id ] [] ++ outgoing r os
+
+abbrev pub project : List Entry → List Offer → List Old → List Node
+project [] _ _ = []
+project (e ∷ es) os old = record {
+  id = e.id; incoming = e.incoming;
+  needs = needs os e.row.depends e.paths;
+  conflicts = cond (conflict os e.id e.row.conflicts) [ e.id ] [];
+  replaces = outgoing e.row old;
+} ∷ project es os old
+
+abbrev pub retired : List Old → List ℕ
+retired [] = []
+retired (o ∷ os) = o.id ∷ retired os
+
+abbrev pub approve : List Entry → List Old → Bool
+approve rows old = valid (project rows (catalogue rows) old) (retired old)
+
+abbrev pub entry : ℕ → Bool → Record → List (List ℕ) → Entry
+entry k inc r ps = record { id = k; incoming = inc; row = r; paths = ps }
+
+abbrev pub unique : List ℕ → List ℕ → Bool
+unique _ [] = true
+unique seen (i ∷ is) = not (member seen i) && unique (seen ++ [ i ]) is
+
+abbrev pub kept : List ℕ → List Entry → List Entry
+kept _ [] = []
+kept ids (e ∷ es) =
+  cond (member ids e.id) [] [ record e { incoming = false } ] ++ kept ids es
+
+abbrev pub removed : List ℕ → List Entry → List Old
+removed _ [] = []
+removed ids (e ∷ es) =
+  cond (member ids e.id) [ record { id = e.id; name = e.row.name; version = e.row.version } ] []
+  ++ removed ids es
+
+abbrev pub incoming : List Entry → List Entry
+incoming [] = []
+incoming (e ∷ es) = record e { incoming = true } ∷ incoming es
+
+abbrev pub transaction : List Entry → List Entry → List ℕ → Bool
+transaction before install remove =
+  let old = removed remove before in
+  unique [] remove && list_eq eqb (retired old) remove &&
+  approve (kept remove before ++ incoming install) old
+
+-- Non-vacuity for any single package without dependencies or conflicts.
+abbrev pub simple : ℕ → Bytes → Bytes → Entry
+simple k name ver = entry k true (record {
+  name = name; version = ver; arch = []; provides = []; depends = []; optdepends = [];
+  conflicts = []; replaces = []; groups = []; backup = []; size = []; sha256 = []; filename = [];
+}) []
+
+single-ok : (k : ℕ) → (name ver : Bytes) → transaction [] [ simple k name ver ] [] ≡ true
+single-ok k name ver = refl
+
+no-eviction : transaction [ simple 0 [ 97 ] [ 49 ] ] [ simple 1 [ 98 ] [ 49 ] ] [ 0 ] ≡ false
+no-eviction = refl
+
+same-name-upgrade : transaction [ simple 0 [ 97 ] [ 49 ] ] [ simple 1 [ 97 ] [ 50 ] ] [ 0 ] ≡ true
+same-name-upgrade = refl

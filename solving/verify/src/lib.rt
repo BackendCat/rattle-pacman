@@ -1,0 +1,257 @@
+//! Reconstruct the graph independently from the final records. The only
+//! evidence supplied by the orderer is a path for each back edge.
+#![targets("x86_64-linux")]
+#![total]
+
+use check::{Need, Node, valid};
+use record::Record;
+use version::{Op, Relation, relation, satisfies};
+
+#[derive(Drop)]
+pub struct Entry {
+    pub id: usize,
+    pub incoming: bool,
+    pub row: Record,
+    pub paths: Vec<Vec<usize>>,
+}
+
+#[derive(Drop)]
+pub struct Old {
+    pub id: usize,
+    pub name: Vec<u8>,
+    pub version: Vec<u8>,
+}
+
+#[derive(Drop)]
+struct Offer {
+    id: usize,
+    name: Vec<u8>,
+    version: Vec<u8>,
+    versioned: bool,
+}
+
+fn collect(entry: &Entry, out: &mut Vec<Offer>)
+    ensures { out.new ≡ out.old ++ specs.offers entry.now }
+{
+    out.push(Offer {
+        id: entry.id, name: entry.row.name.clone(), version: entry.row.version.clone(),
+        versioned: true,
+    });
+    for raw in &entry.row.provides {
+        if let Some(p) = relation(raw) {
+            if matches!(p.op, Op::Any | Op::Eq) {
+                out.push(Offer {
+                    id: entry.id, name: p.name, version: p.version,
+                    versioned: matches!(p.op, Op::Eq),
+                });
+            }
+        }
+    }
+}
+
+fn catalogue(rows: &[Entry]) -> Vec<Offer>
+    ensures { result ≡ specs.catalogue rows.now }
+{
+    let mut out = Vec::new();
+    for entry in rows {
+        collect(entry, &mut out);
+    }
+    out
+}
+
+fn matches(r: &Relation, offer: &Offer) -> bool
+    ensures { result ≡ specs.meets r.now offer.now }
+{
+    if offer.versioned {
+        satisfies(r, &offer.name, Some(&offer.version))
+    } else {
+        satisfies(r, &offer.name, None)
+    }
+}
+
+fn providers(all: &[Offer], r: &Relation) -> Vec<usize>
+    ensures { result ≡ specs.providers all.now r.now }
+{
+    let mut out = Vec::new();
+    for offer in all {
+        if matches(r, offer) { out.push(offer.id); }
+    }
+    out
+}
+
+fn needs(all: &[Offer], raw: &[Vec<u8>], paths: &[Vec<usize>]) -> Vec<Need>
+    ensures { result ≡ specs.needs all.now raw.now paths.now }
+{
+    let mut out = Vec::new();
+    let mut rest = paths;
+    for dep in raw {
+        let providers = match relation(dep) {
+            Some(r) => providers(all, &r),
+            None => Vec::new(),
+        };
+        let path = match rest.split_first() {
+            None => Vec::new(),
+            Some((head, tail)) => {
+                rest = tail;
+                head.clone()
+            }
+        };
+        out.push(Need { providers, path });
+    }
+    out
+}
+
+fn blocked(all: &[Offer], id: usize, r: &Relation) -> bool
+    ensures { result ≡ specs.blocked all.now id r.now }
+{
+    for offer in all {
+        if offer.id != id && matches(r, offer) { return true; }
+    }
+    false
+}
+
+fn conflict(all: &[Offer], id: usize, raw: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.conflict all.now id raw.now }
+{
+    for item in raw {
+        match relation(item) {
+            None => return true,
+            Some(r) => if blocked(all, id, &r) { return true; },
+        }
+    }
+    false
+}
+
+fn replaces(raw: &[Vec<u8>], prior: &Old) -> bool
+    ensures { result ≡ specs.replaces raw.now prior.now }
+{
+    for item in raw {
+        if let Some(r) = relation(item) {
+            if satisfies(&r, &prior.name, Some(&prior.version)) { return true; }
+        }
+    }
+    false
+}
+
+fn outgoing(row: &Record, old: &[Old]) -> Vec<usize>
+    ensures { result ≡ specs.outgoing row.now old.now }
+{
+    let mut out = Vec::new();
+    for prior in old {
+        if row.name == prior.name || replaces(&row.replaces, prior) {
+            out.push(prior.id);
+        }
+    }
+    out
+}
+
+fn project(rows: &[Entry], all: &[Offer], old: &[Old]) -> Vec<Node>
+    ensures { result ≡ specs.project rows.now all.now old.now }
+{
+    let mut nodes = Vec::new();
+    for e in rows {
+        // A conflict with any other final record forbids this node.
+        let mut conflicts = Vec::new();
+        if conflict(all, e.id, &e.row.conflicts) { conflicts.push(e.id); }
+        nodes.push(Node {
+            id: e.id, incoming: e.incoming, conflicts,
+            needs: needs(all, &e.row.depends, &e.paths),
+            replaces: outgoing(&e.row, old),
+        });
+    }
+    nodes
+}
+
+fn retired(old: &[Old]) -> Vec<usize>
+    ensures { result ≡ specs.retired old.now }
+{
+    let mut ids = Vec::new();
+    for prior in old { ids.push(prior.id); }
+    ids
+}
+
+/// Each old ID names one original version. Entries are retained records
+/// followed by new records in order, with distinct IDs across both sets.
+pub fn approve(rows: &[Entry], old: &[Old]) -> bool
+    ensures { result ≡ specs.approve rows.now old.now }
+{
+    valid(&project(rows, &catalogue(rows), old), &retired(old))
+}
+
+fn copy_many(rows: &[Vec<u8>]) -> Vec<Vec<u8>>
+    ensures { result ≡ rows.now }
+{
+    let mut out = Vec::new();
+    for item in rows { out.push(item.clone()); }
+    out
+}
+
+pub fn entry(id: usize, incoming: bool, r: &Record, paths: Vec<Vec<usize>>) -> Entry
+    ensures { result ≡ specs.entry id incoming r.now paths }
+{
+    let row = Record {
+        name: r.name.clone(), version: r.version.clone(), provides: copy_many(&r.provides),
+        depends: copy_many(&r.depends), conflicts: copy_many(&r.conflicts), replaces: copy_many(&r.replaces),
+        arch: r.arch.clone(), optdepends: copy_many(&r.optdepends), groups: copy_many(&r.groups),
+        backup: copy_many(&r.backup), size: r.size.clone(), sha256: r.sha256.clone(),
+        filename: r.filename.clone(),
+    };
+    Entry { id, incoming, row, paths }
+}
+
+fn member(ids: &[usize], key: usize) -> bool
+    ensures { result ≡ specs.member ids.now key }
+{
+    for &id in ids {
+        if id == key { return true; }
+    }
+    false
+}
+
+fn unique(ids: &[usize]) -> bool
+    ensures { result ≡ specs.unique [] ids.now }
+{
+    let mut seen = Vec::new();
+    for &id in ids {
+        if member(&seen, id) { return false; }
+        seen.push(id);
+    }
+    true
+}
+
+fn split(before: Vec<Entry>, remove: &[usize]) -> (Vec<Entry>, Vec<Old>)
+    ensures { result ≡ (specs.kept remove.now before, specs.removed remove.now before) }
+{
+    let mut kept = Vec::new();
+    let mut old = Vec::new();
+    for mut item in before {
+        if member(remove, item.id) {
+            old.push(Old { id: item.id, name: item.row.name, version: item.row.version });
+        } else {
+            item.incoming = false;
+            kept.push(item);
+        }
+    }
+    (kept, old)
+}
+
+fn join(mut kept: Vec<Entry>, install: Vec<Entry>) -> Vec<Entry>
+    ensures { result ≡ kept ++ specs.incoming install }
+{
+    for mut item in install {
+        item.incoming = true;
+        kept.push(item);
+    }
+    kept
+}
+
+/// The caller supplies the complete original state and the ordered changes.
+/// A removal must identify exactly one original record. No retained row can
+/// disappear during validation. Removed IDs follow original database order.
+pub fn transaction(before: Vec<Entry>, install: Vec<Entry>, remove: &[usize]) -> bool
+    ensures { result ≡ specs.transaction before install remove.now }
+{
+    let (kept, old) = split(before, remove);
+    if !unique(remove) || retired(&old).as_slice() != remove { return false; }
+    approve(&join(kept, install), &old)
+}
