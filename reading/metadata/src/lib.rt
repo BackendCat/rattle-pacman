@@ -1,0 +1,87 @@
+//! Line grammars for alpm-db, alpm-pkginfo and alpm-buildinfo.
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy)]
+pub enum Phase { Start, Key, Space, Value, Done, Bad }
+
+#[derive(Drop)]
+pub struct Row {
+    pub key: Vec<u8>,
+    pub value: Vec<u8>,
+    pub phase: Phase,
+}
+
+fn upper(b: u8) -> bool
+    ensures { result ≡ specs.upper b }
+{
+    (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95
+}
+
+fn advance(mut r: Row, b: u8, section: bool) -> Row
+    ensures { result ≡ specs.advance r b section }
+{
+    match r.phase {
+        Phase::Start => {
+            if b == b'%' { r.phase = Phase::Key; }
+            else { r.phase = Phase::Bad; }
+        }
+        Phase::Key => {
+            if section && b == b'%' && !r.key.is_empty() { r.phase = Phase::Done; }
+            else if !section && b == 32 && !r.key.is_empty() { r.phase = Phase::Space; }
+            else if upper(b) || (!section && b >= 97 && b <= 122) { r.key.push(b); }
+            else { r.phase = Phase::Bad; }
+        }
+        Phase::Space => {
+            if b == b'=' { r.phase = Phase::Done; }
+            else { r.phase = Phase::Bad; }
+        }
+        Phase::Done => {
+            if !section && b == 32 { r.phase = Phase::Value; }
+            else { r.phase = Phase::Bad; }
+        }
+        Phase::Value => { r.value.push(b); }
+        Phase::Bad => {}
+    }
+    r
+}
+
+/// A section header is %KEY%. An assignment is key = value, including any later equals.
+pub fn parse(bytes: &[u8], section: bool) -> Option<Row>
+    ensures { result ≡ specs.parse bytes.now section }
+{
+    let mut r = Row { key: Vec::new(), value: Vec::new(),
+                      phase: if section { Phase::Start } else { Phase::Key } };
+    for &b in bytes {
+        r = advance(r, b, section);
+    }
+    if (section && matches!(r.phase, Phase::Done)) || (!section && matches!(r.phase, Phase::Value)) {
+        Some(r)
+    } else { None }
+}
+
+#[derive(Clone, Copy)]
+pub enum Component { Empty, Dot, Pair, Normal, Unsafe }
+
+fn step(c: Component, b: u8) -> Component
+    ensures { result ≡ specs.step c b }
+{
+    if matches!(c, Component::Unsafe) || b < 32 || b == 127 {
+        Component::Unsafe
+    } else if b == 47 {
+        if matches!(c, Component::Normal) { Component::Empty } else { Component::Unsafe }
+    } else if b == 46 && matches!(c, Component::Empty) { Component::Dot }
+    else if b == 46 && matches!(c, Component::Dot) { Component::Pair }
+    else { Component::Normal }
+}
+
+/// Check the name without a directory marker. This says nothing about symlinks on disk.
+pub fn relative(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.relative bytes.now }
+{
+    let mut c = Component::Empty;
+    for &b in bytes {
+        c = step(c, b);
+    }
+    matches!(c, Component::Normal)
+}

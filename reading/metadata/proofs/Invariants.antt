@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from RattleGenerated.Prelude use ◌≡◌
+from Rattle.metadata.crate.given use parse-given, relative-given
+from Rattle.metadata.specs use scan, initial, walk
+from Rattle.metadata.types.Component use Empty
+
+abbrev pub parse {𝓁} : parse-given {𝓁, _}
+parse = record {
+  loop-b = λ now. scan now.r now.b-iterator now.section ≡ scan (initial now.section) now.bytes.now now.section;
+}
+
+abbrev pub relative {𝓁} : relative-given {𝓁, _}
+relative = record {
+  loop-b = λ now. walk now.c now.b-iterator ≡ walk Empty now.bytes.now;
+}

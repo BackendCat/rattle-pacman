@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use
+  Bool, Option, List, Some, None, [], cond, eqb, ltb, leb, length, true, false, ℕ, not,
+  ◌∷◌, ◌++◌, ◌≡◌, ◌&&◌, ◌||◌, refl
+from Rattle.metadata.types use Phase, Component, Row
+from Rattle.metadata.types.Phase use Start, Key, Space, Value, Done, Bad
+from Rattle.metadata.types.Component use Empty, Dot, Pair, Normal, Unsafe
+
+abbrev pub upper : ℕ → Bool
+upper b = (leb 65 b && leb b 90) || (leb 48 b && leb b 57) || eqb b 95
+
+abbrev pub move : Phase → Row → ℕ → Bool → Row
+move Start r b _ = record r { phase = cond (eqb b 37) Key Bad }
+move Key r b s =
+  cond (s && eqb b 37 && ltb 0 (length r.key)) (record r { phase = Done })
+  (cond (not s && eqb b 32 && ltb 0 (length r.key)) (record r { phase = Space })
+  (cond (upper b || (not s && leb 97 b && leb b 122))
+    (record r { key = r.key ++ [ b ] }) (record r { phase = Bad })))
+move Space r b _ = record r { phase = cond (eqb b 61) Done Bad }
+move Done r b s = record r { phase = cond (not s && eqb b 32) Value Bad }
+move Value r b _ = record r { value = r.value ++ [ b ] }
+move Bad r _ _ = r
+
+abbrev pub advance : Row → ℕ → Bool → Row
+advance r = move r.phase r
+abbrev pub scan : Row → List ℕ → Bool → Row
+scan r [] _ = r
+scan r (b ∷ bs) s = scan (advance r b s) bs s
+abbrev pub initial : Bool → Row
+initial s = record { phase = cond s Start Key; key = []; value = [] }
+abbrev pub complete : Phase → Bool → Bool
+complete Done s = s
+complete Value s = not s
+complete _ _ = false
+abbrev pub parse : List ℕ → Bool → Option Row
+parse bs s = let r = scan (initial s) bs s in cond (complete r.phase s) (Some r) None
+
+abbrev pub normal : Component → Bool
+normal Normal = true
+normal _ = false
+abbrev pub dot : Component → Component
+dot Empty = Dot
+dot Dot = Pair
+dot _ = Normal
+abbrev pub step : Component → ℕ → Component
+step Unsafe _ = Unsafe
+step c b = cond (ltb b 32 || eqb b 127) Unsafe
+  (cond (eqb b 47) (cond (normal c) Empty Unsafe) (cond (eqb b 46) (dot c) Normal))
+abbrev pub walk : Component → List ℕ → Component
+walk c [] = c
+walk c (b ∷ bs) = walk (step c b) bs
+abbrev pub relative : List ℕ → Bool
+relative bs = normal (walk Empty bs)
+
+parent : relative [ 97, 47, 46, 46, 47, 98 ] ≡ false
+parent = refl
+hidden : relative [ 97, 47, 46, 98 ] ≡ true
+hidden = refl

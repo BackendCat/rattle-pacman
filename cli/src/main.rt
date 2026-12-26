@@ -4,6 +4,30 @@
 
 use std::io::{BufWriter, Read, Write};
 use version::{Op, Sign};
+fn rows(data: &[u8], section: bool) -> Option<Vec<u8>> {
+    let mut output = vec![b'+'];
+    let mut header = true;
+    for line in data.split(|&b| b == 10) {
+        if line.is_empty() { header = true; continue; }
+        if !section && line[0] == b'#' { continue; }
+        if section && !header {
+            output.push(b'V');
+            output.extend_from_slice(line);
+        } else {
+            let row = metadata::parse(line, section)?;
+            output.push(b'H');
+            output.extend_from_slice(&row.key);
+            if !section {
+                output.push(9);
+                output.extend_from_slice(&row.value);
+            }
+            header = false;
+        }
+        output.push(10);
+    }
+    Some(output)
+}
+
 
 fn operator(op: Op) -> &'static str {
     match op {
@@ -26,6 +50,14 @@ fn main() {
         let Some((&command, data)) = frame.split_first() else { return; };
         let mut words = data.split(|&b| b == b'\t');
         match command {
+            b'D' | b'A' => {
+                let parsed = rows(data, command == b'D');
+                out.write_all(parsed.as_deref().unwrap_or(b"!")).unwrap();
+            }
+            b'P' => {
+                let valid = data.split(|&b| b == 10).all(metadata::relative);
+                out.write_all(if valid { b"1" } else { b"0" }).unwrap();
+            }
             b'C' => {
                 let a = words.next().unwrap();
                 let b = words.next().unwrap();
