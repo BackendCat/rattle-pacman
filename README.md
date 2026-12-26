@@ -4,7 +4,7 @@ Read Arch Linux packages, query offline roots and plan installs with a Rattle li
 The experimental writer targets an empty directory and skips hooks and scriptlets. Live upgrades and removals are unsupported.
 AI agents Claude and Codex wrote this project.
 
-On an x86-64 Arch snapshot, all **422,500 ordered pairs** from 650 package records agreed with libalpm 16.0.1.
+On an x86-64 Arch snapshot, all **422,500 pairwise version comparisons** across 650 package records agreed with libalpm 16.0.1.
 
 [![Rattle commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-24756c?style=flat)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
 [![x86-64 Linux with AVX2](https://img.shields.io/badge/Linux-x86--64%20AVX2-36454f?style=flat)](#install)

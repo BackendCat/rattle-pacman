@@ -90,3 +90,9 @@ It compares the selected versions with both inventories and checks pacman's
 `-Qkk` and `-Dk`. On the same snapshot, base and 50 additional targets
 placed 177 signed archives. The result returned 2 for skipped actions.
 The reference checks passed. No boot was attempted.
+
+For a base image containing bash and its standard path aliases, use
+`python3 -IB tests/compare_queries.py "$ROOT" --bootstrap "$ARCH"` to check it
+against the separately supplied reference. On that generated 177-package image
+the five query modes also agreed byte for byte. The listing covered 37,398
+entries. Ownership covered 33,332 distinct paths.

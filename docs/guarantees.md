@@ -17,6 +17,10 @@ The definitions are part of the review surface. A mistaken grammar can be implem
 | [Plan checker](../solving/verify/specs/Lib.antt) | Accepted IDs meet the stated root, uniqueness, dependency, conflict, replacement and order conditions, including evidence for cycles. |
 | [Placement](../placing/RECOVERY.md) | In the two-name model with one surviving name per slot and atomic rename, [replay_all](../placing/restart/proofs/Lib.antt) establishes that replay finishes the move and a second replay selects Done. |
 
+The [ordering lemma](../placing/restart/proofs/Lib.antt) assumes preparation before
+publication, publication before changes, completion before removal and removal
+before retirement. In that model a changed, incomplete image selects replay.
+
 ## From data to answers
 
 The byte-level specifications follow the applicable parts of the ALPM
