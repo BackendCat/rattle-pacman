@@ -30,7 +30,7 @@ def repository(path):
     return dict(sorted(packages.items()))
 
 
-def cases(repos, count, seed):
+def cases(repos, count, seed, linked=False):
     rng = random.Random(seed)
     names = [list(repo) for repo in repos.values()]
     allpkgs = {**repos["extra"], **repos["core"]}
@@ -54,6 +54,13 @@ def cases(repos, count, seed):
             if version == p.version and "PROVIDES" in p.fields:
                 fields.update(PROVIDES=p.fields["PROVIDES"])
             installed[n] = SimpleNamespace(name=n, version=version, fields=fields)
+        if linked:
+            # A retained local consumer. An exact version pin may bar an upgrade.
+            n = rng.choice(list(installed))
+            pin = n + ("=" + installed[n].version if rng.randrange(2) else "")
+            name = "synthetic-user"
+            fields = dict(NAME=[name], VERSION=["1-1"], ARCH=["x86_64"], DEPENDS=[pin])
+            installed[name] = SimpleNamespace(name=name, version="1-1", fields=fields)
         if upgrade:
             if rng.randrange(2):
                 ignore = rng.sample(list(installed), 1)
@@ -126,6 +133,21 @@ Server = file:///invalid
         return dict(status=run.returncode, plan=run.stdout.splitlines(), error=run.stderr)
 
 
+def conflict_evidence(error, state, expected, repos):
+    pair = re.fullmatch(r"conflict between (\S+) and (\S+)", error)
+    if not pair:
+        return False
+    a, b = pair.groups()
+    rows = dict(state)
+    for item in expected:
+        key, version = item.split()
+        repo, name = key.split("/")
+        rows[name] = repos[repo][name]
+        assert rows[name].version == version
+    return (a != b and a in rows and b in rows
+            and b in rows[a].fields.get("CONFLICTS", ()))
+
+
 def compare(path, header, repos, stream):
     from collections import Counter
     import sys
@@ -138,17 +160,26 @@ def compare(path, header, repos, stream):
     assert len(answers) == len(requests)
     results = _batch(repos, requests)
     counts = Counter()
+    unexplained = []
     for i, ((state, request), (names, previous, pac), got) in enumerate(
             zip(requests, answers, results, strict=True)):
-        assert names == list(state) and request == previous
+        assert request == previous
+        assert names == {n: p.fields for n, p in state.items()}
         error = str(got) if isinstance(got, Refusal) else ""
         expected = pac["plan"] if not pac["status"] else []
         plan = [] if error else [f"{r}/{p.name} {p.version}"
                                  for r, p in zip(got.repositories, got.install, strict=True)]
         if error and pac["status"]:
-            why = "refused"
+            reason = pac["error"]
+            if error.startswith("target not found: ") and error in reason:
+                why = "target not found"
+            elif error.startswith("missing dependency ") and "could not satisfy dependencies" in reason:
+                why = "unsatisfied dependency"
+            else:
+                why = "different refusal"
         elif error:
-            why = "ours refused"
+            why = ("declared conflict" if conflict_evidence(error, state, expected, repos)
+                   else "ours refused")
         elif pac["status"]:
             why = "pacman refused"
         elif sorted(plan) != sorted(expected):
@@ -158,7 +189,11 @@ def compare(path, header, repos, stream):
         else:
             why = "equal"
         counts["-Su" if request["upgrade"] else "-S", why] += 1
-        if why not in ("equal", "refused"):
+        if why == "declared conflict":
+            print(json.dumps(dict(case=i, request=request, error=error,
+                                  state={n: p.version for n, p in state.items()})))
+        elif why not in ("equal", "target not found", "unsatisfied dependency"):
+            unexplained.append(i)
             first = next((k for k in range(min(len(plan),len(expected)))
                           if expected[k] != plan[k]), min(len(plan),len(expected)))
             print(json.dumps(dict(case=i, request=request, state=names, why=why, error=error,
@@ -166,6 +201,8 @@ def compare(path, header, repos, stream):
                                   actual=plan[first:first+4], extra=sorted(set(plan)-set(expected))[:5],
                                   missing=sorted(set(expected)-set(plan))[:5])))
     print(counts, file=sys.stderr)
+    if unexplained:
+        raise SystemExit(f"Unexplained differences in cases {unexplained}")
 
 
 def main():
@@ -175,6 +212,7 @@ def main():
     parser.add_argument("--arch", type=Path, help="collect fresh pacman answers in a new file")
     parser.add_argument("--count", type=int, default=2048)
     parser.add_argument("--seed", type=int, default=2612)
+    parser.add_argument("--linked", action="store_true", help="add a retained user of an installed package")
     a = parser.parse_args()
     db = a.db.resolve()
     repos, hashes = {}, {}
@@ -184,7 +222,9 @@ def main():
         repos[r] = repository(path)
         print(r, len(repos[r]), hashes[r], flush=True)
     header = dict(seed=a.seed, count=a.count, hashes=hashes)
-    stream = cases(repos, a.count, a.seed)
+    if a.linked:
+        header["linked"] = True
+    stream = cases(repos, a.count, a.seed, a.linked)
     if a.arch:
         import getpass
         if getpass.getuser() != "tester" or os.getuid() == 0 or db == Path("/var/lib/pacman"):
@@ -193,7 +233,7 @@ def main():
             print(json.dumps(header), file=f)
             for i, (state, request) in enumerate(stream):
                 actual = oracle(a.arch.resolve(), db, state, request)
-                print(json.dumps([list(state), request, actual]), file=f, flush=True)
+                print(json.dumps([{n: p.fields for n, p in state.items()}, request, actual]), file=f, flush=True)
                 if i % 100 == 0:
                     print(i, flush=True)
     else:

@@ -29,8 +29,8 @@ fn list(ids: &[usize]) -> String {
 
 fn output(plan: Plan) -> String {
     let cycles: Vec<_> = plan.cycles.iter().map(|c| list(c)).collect();
-    format!("OK\t{}\t{}\t{}\t{}", list(&plan.install), list(&plan.remove),
-            cycles.join(","), list(&plan.explicit))
+    format!("OK\t{}\t{}\t{}\t{}", list(&plan.checked.install), list(&plan.checked.remove),
+            cycles.join(","), list(&plan.checked.explicit))
 }
 
 fn main() {

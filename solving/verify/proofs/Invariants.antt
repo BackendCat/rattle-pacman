@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 use Rattle.verify.specs as s
-from Rattle.verify.crate.given use member-given, unique-given, split-given, join-given, copy_many-given, collect-given, catalogue-given, providers-given, needs-given,
+from Rattle.verify.crate.given use has_name-given, distinct-given, ids-given, includes-given, member-given, unique-given, split-given, join-given, copy_many-given, collect-given, catalogue-given, providers-given, needs-given,
   blocked-given, conflict-given, replaces-given, outgoing-given, project-given, retired-given
 from RattleGenerated.Prelude use ◌≡◌, [], ◌++◌
 
@@ -68,4 +68,21 @@ split = record {
 abbrev pub join {𝓁} : join-given {𝓁, _}
 join = record {
   loop-item = λ n. n.kept ++ s.incoming n.item-iterator ≡ n.args.kept ++ s.incoming n.args.install;
+}
+
+abbrev pub has_name {𝓁} : has_name-given {𝓁, _}
+has_name = record {
+  loop-item = λ n. s.hasName n.item-iterator n.name.now ≡ s.hasName n.seen.now n.name.now;
+}
+abbrev pub distinct {𝓁} : distinct-given {𝓁, _}
+distinct = record {
+  loop-e = λ n. s.distinct n.seen n.e-iterator ≡ s.distinct [] n.rows.now;
+}
+abbrev pub ids {𝓁} : ids-given {𝓁, _}
+ids = record {
+  loop-e = λ n. n.out ++ s.ids n.e-iterator ≡ s.ids n.rows.now;
+}
+abbrev pub includes {𝓁} : includes-given {𝓁, _}
+includes = record {
+  loop-id = λ n. s.includes n.all.now n.id-iterator ≡ s.includes n.all.now n.required.now;
 }

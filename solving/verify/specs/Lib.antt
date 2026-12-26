@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use
   Bool, List, Option, Some, None, [], cond, eqb, false, true, ℕ, not, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, refl
-from Rattle.verify.types use Entry, Old, Offer
+from Rattle.verify.types use Entry, Old, Offer, Decision
 from Rattle.check.types use Need, Node
 pub from Rattle.check.specs use valid, member
 from Rattle.record.types use Record
@@ -97,8 +97,16 @@ abbrev pub retired : List Old → List ℕ
 retired [] = []
 retired (o ∷ os) = o.id ∷ retired os
 
+abbrev pub hasName : List Bytes → Bytes → Bool
+hasName [] _ = false
+hasName (x ∷ xs) k = list_eq eqb x k || hasName xs k
+
+abbrev pub distinct : List Bytes → List Entry → Bool
+distinct _ [] = true
+distinct seen (e ∷ es) = not (hasName seen e.row.name) && distinct (seen ++ [ e.row.name ]) es
+
 abbrev pub approve : List Entry → List Old → Bool
-approve rows old = valid (project rows (catalogue rows) old) (retired old)
+approve rows old = distinct [] rows && valid (project rows (catalogue rows) old) (retired old)
 
 abbrev pub entry : ℕ → Bool → Record → List (List ℕ) → Entry
 entry k inc r ps = record { id = k; incoming = inc; row = r; paths = ps }
@@ -143,3 +151,51 @@ no-eviction = refl
 
 same-name-upgrade : transaction [ simple 0 [ 97 ] [ 49 ] ] [ simple 1 [ 97 ] [ 50 ] ] [ 0 ] ≡ true
 same-name-upgrade = refl
+
+abbrev pub ids : List Entry → List ℕ
+ids [] = []
+ids (e ∷ es) = e.id ∷ ids es
+
+abbrev pub includes : List ℕ → List ℕ → Bool
+includes _ [] = true
+includes all (i ∷ is) = member all i && includes all is
+
+abbrev pub decide : List Entry → List Entry → List ℕ → List ℕ → Option Decision
+decide before rows old roots =
+  cond (includes (ids rows) roots && transaction before rows old)
+    (Some (record { install = ids rows; remove = old; explicit = roots })) None
+
+requested-leaf : (name ver : Bytes) → decide [] [ simple 1 name ver ] [] [ 1 ] ≡
+  Some (record { install = [ 1 ]; remove = []; explicit = [ 1 ] })
+requested-leaf name ver = refl
+
+absent-root : decide [] [] [] [ 1 ] ≡ None
+absent-root = refl
+
+duplicate-name : decide [ simple 1 [ 97 ] [ 49 ] ] [ simple 2 [ 97 ] [ 50 ] ] [] [ 2 ] ≡ None
+duplicate-name = refl
+
+-- ASCII a needs b. A proposed return path must consist of real edges.
+abbrev a : Entry
+a = let x = simple 1 [ 97 ] [ 49 ] in
+  record x { row = record x.row { depends = [ [ 98 ] ] }; paths = [ [ 2, 1 ] ] }
+
+abbrev b : Entry
+b = simple 2 [ 98 ] [ 49 ]
+
+abbrev back : Entry
+back = record b { row = record b.row { depends = [ [ 97 ] ] } }
+
+abbrev clash : Entry
+clash = record b { row = record b.row { conflicts = [ [ 97 ] ] } }
+
+retained-user-missing : transaction [ a ] [] [] ≡ false
+retained-user-missing = refl
+false-path : transaction [] [ a, b ] [] ≡ false
+false-path = refl
+ordered-pair : transaction [] [ b, a ] [] ≡ true
+ordered-pair = refl
+real-cycle : transaction [] [ a, back ] [] ≡ true
+real-cycle = refl
+one-way-conflict : transaction [] [ clash, a ] [] ≡ false
+one-way-conflict = refl

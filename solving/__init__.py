@@ -1,5 +1,6 @@
 """Read-only sync queries and package plans on decoded packages."""
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 import os
 from pathlib import Path
 import re
@@ -30,6 +31,19 @@ def _words(values):
     if isinstance(values, (str, bytes)):
         raise Refusal("expected a sequence of separate names or expressions")
     return " ".join(map(_word, values))
+
+
+def _ignored(patterns, sync, local, *, groups=False):
+    """Expand wildcard policy once over the names visible in this request."""
+    values = [part for value in _words(patterns).split() for part in value.split(",") if part]
+    if not any(c in value for value in values for c in "*?["):
+        return _words(values)
+    packages = [p for _, p in sync] + local
+    if groups:
+        pool = {g for p in packages for g in p.fields.get("GROUPS", p.fields.get("group", ()))}
+    else:
+        pool = {p.name for p in packages}
+    return _words(sorted(n for n in pool if any(fnmatchcase(n, pat) for pat in values)))
 
 
 def _rows(packages):
@@ -87,8 +101,8 @@ def _batch(repos, requests):
         lines.extend(_row("", p) for p in local)
         flags = "".join(v for k, v in (("upgrade", "u"), ("needed", "n"),
                                         ("strict_providers", "s")) if options.get(k))
-        lines.append("\t".join(["Q", flags, _words(options.get("ignore", ())),
-                               _words(options.get("ignore_groups", ())),
+        lines.append("\t".join(["Q", flags, _ignored(options.get("ignore", ()), sync, local),
+                               _ignored(options.get("ignore_groups", ()), sync, local, groups=True),
                                _words(options.get("targets", ()))]))
     planner = Path(os.environ.get("RP_PLANNER", Path(__file__).resolve().with_name("planner")))
     if not planner.is_absolute():
@@ -98,9 +112,11 @@ def _batch(repos, requests):
                               stdout=subprocess.PIPE, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"cannot run the package planner: {exc}") from exc
-    replies = proc.stdout.decode("ascii").splitlines()
     if proc.returncode:
         raise ValueError("the package planner failed")
+    if not proc.stdout.endswith(b"\n"):
+        raise ValueError("unterminated response from the package planner")
+    replies = proc.stdout.decode("ascii")[:-1].split("\n")
     if len(replies) == 1 and replies[0].startswith("INVALID\t"):
         raise Refusal(replies[0][8:])
     if len(replies) != len(states):
