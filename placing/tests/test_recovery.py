@@ -4,6 +4,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -206,6 +207,22 @@ class Recovery(unittest.TestCase):
                                   extra="backup = p\nbackup = p\n")])
         for mode in (0o111, 0o400):
             self.deny(apply, [archive(self.base / "badmode", [("opt/", None)], directory_mode=mode)])
+
+    def test_default_acl(self):
+        # Linux POSIX ACL version 2. Owner rwx, group, mask and other empty.
+        entries = [(1, 7), (4, 0), (16, 0), (32, 0)]
+        acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", t, p, 0xffffffff)
+                                              for t, p in entries)
+        try:
+            os.setxattr(self.root, "system.posix_acl_default", acl)
+        except OSError as exc:
+            import errno
+            if exc.errno == errno.ENOTSUP:
+                self.skipTest("Filesystem lacks POSIX ACLs")
+            raise
+        with self.assertRaisesRegex(Refusal, "default ACL"):
+            apply(self.root, self.pkgs, require_empty=True)
+        self.assertEqual([], list(self.root.iterdir()))
 
     def test_unreadable_file(self):
         pkg = archive(self.base / "exec", [("runner", "payload")], file_mode=0o111)

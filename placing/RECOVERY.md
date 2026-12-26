@@ -141,7 +141,10 @@ Unaccounted links to files being replaced stop the transaction.
 
 New directories must grant their owner read and search permission. Replay
 has to open them, check their contents and sync them. A mode such as 0111
-or 0400 is refused even where pacman accepts it.
+or 0400 is refused even where pacman accepts it. Use a private root with
+no default POSIX ACL. The writer rejects default ACLs on existing parent
+directories before staging and checks for unexpected inherited file
+attributes before publishing the log.
 
 Existing directory permissions win. Otherwise the first package naming a
 directory sets its permissions. New directories receive the archive mtime

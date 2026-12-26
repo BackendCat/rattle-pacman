@@ -77,6 +77,8 @@ class Root:
         parents = {p.rpartition("/")[0] for p in paths} - plan.dirs.keys()
         for p in parents | {""}:
             with self.directory(p) as fd:
+                require("system.posix_acl_default" not in os.listxattr(fd),
+                        f"Cannot ensure recoverable permissions under a default ACL at {p or '.'!r}")
                 require(os.access(".", os.W_OK | os.X_OK, dir_fd=fd, effective_ids=True),
                         f"Cannot write in directory {p or '.'!r}")
 
