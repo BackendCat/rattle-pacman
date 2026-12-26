@@ -40,16 +40,19 @@ class Package:
     buildinfo: dict[str, list[str]] = field(default_factory=dict)
 
 
-def _documents(data, *, sections=True, lists=False):
-    for response in batch(b"L" if lists else b"D" if sections else b"A", data):
+def _documents(data, command):
+    for response in batch(command, data):
         if not response.startswith(b"+"):
-            raise ValueError("malformed section header or assignment")
+            raise ValueError("malformed section, assignment or package identity")
         result = {}
         values = None
-        for line in response[1:].decode().split("\n"):
+        body = response[1:].decode()
+        if command != b"L":
+            identity, _, body = body.partition("\n")
+        for line in body.split("\n"):
             if not line:
                 continue
-            if not sections:
+            if command == b"A":
                 key, value = line[1:].split("\t", 1)
                 result.setdefault(key, []).append(value)
             elif line.startswith("H"):
@@ -61,6 +64,10 @@ def _documents(data, *, sections=True, lists=False):
                 values.append(line[1:])
             else:
                 raise ValueError("value outside section")
+        if command != b"L":
+            name, version = _identity(result, command == b"A")
+            if identity != name + "\t" + version:
+                raise ValueError("inconsistent package identity")
         yield result
 
 
@@ -74,11 +81,6 @@ def _one(fields, key):
 def _identity(fields, archive=False):
     name = _one(fields, "pkgname" if archive else "NAME")
     version = _one(fields, "pkgver" if archive else "VERSION")
-    if not re.fullmatch(r"[a-zA-Z0-9_@+][a-zA-Z0-9_@+.-]*", name):
-        raise ValueError(f"invalid name {name!r}")
-    # alpm-pkgver(7) permits punctuation outside the package name alphabet.
-    if not re.fullmatch(r"(?:[0-9]+:)?(?:(?![:/<>\-=])[!-~])+-[0-9]+(?:\.[0-9]+)?", version):
-        raise ValueError(f"invalid package version {version!r}")
     return name, version
 
 
@@ -108,10 +110,10 @@ def _validate(packages):
     relations(sorted(expressions))
 
 
-def _decode(records):
+def _decode(records, command):
     packages = {}
-    docs = _documents([desc for desc, _, _ in records.values()])
-    entries = _documents([files for _, files, _ in records.values()], lists=True)
+    docs = _documents([desc for desc, _, _ in records.values()], command)
+    entries = _documents([files for _, files, _ in records.values()], b"L")
     for folder, (_, _, script) in records.items():
         about, lists = next(docs), next(entries)
         name, version = _identity(about)
@@ -169,7 +171,7 @@ def local(db: Path) -> dict[str, Package]:
                 if size > TOTAL:
                     raise ValueError("local database too large")
                 records[folder] = desc, files, "install" in os.listdir(fd)
-    return _decode(records)
+    return _decode(records, b"I")
 
 
 def repository(path: Path) -> dict[str, Package]:
@@ -190,7 +192,7 @@ def repository(path: Path) -> dict[str, Package]:
     if dirs - records.keys() or any("desc" not in r or (listing and "files" not in r)
                                    for r in records.values()):
         raise ValueError("incomplete repository")
-    return _decode({d: (r["desc"], r.get("files", b""), False) for d, r in records.items()})
+    return _decode({d: (r["desc"], r.get("files", b""), False) for d, r in records.items()}, b"D")
 
 
 def _tokens(text):
@@ -279,7 +281,8 @@ def package(path: Path) -> Package:
             files.append(entry.name + ("/" if entry.isdir() else ""))
     if ".PKGINFO" not in parts:
         raise ValueError("missing .PKGINFO")
-    fields, build = _documents([parts[".PKGINFO"], parts.get(".BUILDINFO", b"")], sections=False)
+    docs = _documents([parts[k] for k in (".PKGINFO", ".BUILDINFO") if k in parts], b"A")
+    fields, build = next(docs), next(docs, {})
     name, version = _identity(fields, archive=True)
     arch = _one(fields, "arch")
     if ".BUILDINFO" in parts:

@@ -60,9 +60,26 @@ fn lists(data: &[u8]) -> Option<Vec<u8>> {
     }
     Some(output)
 }
-fn rows(data: &[u8], section: bool) -> Option<Vec<u8>> {
+
+fn rows(data: &[u8], command: u8) -> Option<Vec<u8>> {
+    let section = command != b'A';
+    let rows = metadata::document(data, section)?;
+    let record = match command {
+        b'D' => fields::sync(&rows),
+        b'I' => fields::local(&rows),
+        _ => fields::pkginfo(&rows),
+    };
+    if !fields::package_name(&record.name) || !fields::package_version(&record.version) {
+        return None;
+    }
+    // The grammar excludes both separators. Keep all rows for the cross-check
+    // of singleton fields and the display of fields outside the projection.
     let mut output = vec![b'+'];
-    for row in metadata::document(data, section)? {
+    output.extend_from_slice(&record.name);
+    output.push(9);
+    output.extend_from_slice(&record.version);
+    output.push(10);
+    for row in rows {
         if section && row.key.is_empty() {
             output.push(b'V');
             output.extend_from_slice(&row.value);
@@ -118,8 +135,8 @@ fn main() {
                 let parsed = lists(data);
                 out.write_all(parsed.as_deref().unwrap_or(b"!")).unwrap();
             }
-            b'D' | b'A' => {
-                let parsed = rows(data, command == b'D');
+            b'D' | b'I' | b'A' => {
+                let parsed = rows(data, command);
                 out.write_all(parsed.as_deref().unwrap_or(b"!")).unwrap();
             }
             b'P' => {

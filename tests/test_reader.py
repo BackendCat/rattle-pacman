@@ -46,11 +46,24 @@ class Reading(unittest.TestCase):
 
     def test_package_version_alphabet(self):
         for version in ("3@beta-1", "3!beta-1", "2:3+dev-7.1", "3%beta-1"):
-            fields = {"NAME": ["note+@_7"], "VERSION": [version]}
-            self.assertEqual(reader._identity(fields), ("note+@_7", version))
+            desc = DESC.replace(b"demo", b"note+@_7").replace(b"1:2-3", version.encode())
+            for cmd in (b"D", b"I"):
+                fields, = reader._documents([desc], cmd)
+                self.assertEqual(reader._identity(fields), ("note+@_7", version))
         for version in ("1:3:4-1", "1/2-3", "3>-1", "1-2-3", "3=-1", "3 -1", "-1", "1-2."):
             with self.subTest(version=version), self.assertRaises(ValueError):
-                reader._identity({"NAME": ["pin"], "VERSION": [version]})
+                list(reader._documents([DESC.replace(b"1:2-3", version.encode())], b"D"))
+
+    def test_identity_recognition(self):
+        for name in (b"", b".bad", b"-bad", b"lib:foo", b"b/a", b"b\t", b"x<y", b"x!"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                list(reader._documents([INFO.replace(b"demo", name)], b"A"))
+        for version in (b"1", b":1-2", b"1:-2", b"0:1:1-2", b"2-1.2.3", b"2-.1", b"x:1-2"):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                list(reader._documents([DESC.replace(b"1:2-3", version)], b"I"))
+        for version in (b"1-1", b"012:01-02.03", b"0:1-2", b".-1", b"x-0"):
+            fields, = reader._documents([INFO.replace(b"1:2-3", version)], b"A")
+            self.assertEqual(fields["pkgver"], [version.decode()])
 
     def test_repeated_assignments_and_absent_backup(self):
         info = INFO + b"# comment\ndepend = lib>=1\ndepend = sh\npkgdesc = A = B"
