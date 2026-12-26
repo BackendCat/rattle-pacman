@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+CLI = HERE.parent / 'rattle-pacman'
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from prepare_arch import HISTORIC, HISTORIC_SHA, MIRROR, fetch
 
@@ -134,6 +135,13 @@ def check_snapshot(root, pacman, oracle, reader):
     expected = (f'{name} {item}'.encode() for name in sorted_names for item in lists[name])
     for got, want in zip(listing.splitlines(), expected, strict=True):
         equal('pacman -Fl', got, want)
+    if reader:
+        repos = [part for repo in ('core', 'extra')
+                 for part in ('--repo', f'{repo}={sync}/{repo}.db')]
+        for mode in ('-Si', '-Ss'):
+            answer = run(CLI, mode, *repos)
+            equal(mode, answer, run(*pacman, mode))
+            print(mode, len(answer.splitlines()), 'lines matched')
     return targets, rows, lists, versions
 
 
@@ -287,6 +295,13 @@ def check_archive(root, path, pacman, reader, reference=None):
         print(name, diff, 'different file rows between pacman -Fl and -Qlp')
     pkg = None
     if reader:
+        for mode in ('-Qp', '-Qip', '-Qlp'):
+            expected = listing if mode == '-Qlp' else run(*pacman, mode, path)
+            answer = run(CLI, '--root', root, mode, path)
+            if expected != answer:
+                for i, (a, b) in enumerate(itertools.zip_longest(
+                        answer.splitlines(keepends=True), expected.splitlines(keepends=True)), 1):
+                    equal(f'{name} {mode} line {i}', a, b)
         pkg = reader.package(path)
         equal(name, pkg.name, name)
         equal(name, pkg.version, version)
