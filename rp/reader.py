@@ -119,6 +119,8 @@ def _decode(records):
         backup = {}
         for line in lists.get("BACKUP", ()):
             path, _, digest = line.partition("\t")
+            if digest == "(null)":
+                digest = ""
             if path in backup or (digest and not re.fullmatch("[0-9a-f]{32}", digest)):
                 raise ValueError(f"invalid backup entry {path!r}")
             backup[path] = digest or None
