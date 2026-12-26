@@ -1,0 +1,110 @@
+"""Exercise the command line against small local databases in format 9."""
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+CLI = Path(__file__).resolve().parents[1] / "rattle-pacman"
+
+
+def _package(db, name, version, files, **extra):
+    directory = db / f"{name}-{version}"
+    directory.mkdir()
+    fields = dict(NAME=name, VERSION=version, DESC="A test package", ARCH="any",
+                  SIZE="2049", BUILDDATE="1", INSTALLDATE="2", VALIDATION="pgp")
+    fields.update(extra)
+    description = "".join(f"%{key}%\n{value}\n\n" for key, value in fields.items())
+    (directory / "desc").write_text(description)
+    (directory / "files").write_text("%FILES%\n" + "\n".join(files) + "\n\n")
+
+
+class QueryTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve() / "root"
+        db = self.root / "var/lib/pacman/local"
+        db.mkdir(parents=True)
+        (db / "ALPM_DB_VERSION").write_text("9\n")
+        shared = ["usr/", "usr/bin/"]
+        _package(db, "beta", "2-1", shared, DEPENDS="alpha\ntool>=1:2",
+                 OPTDEPENDS="tool<1:3: extra support\ntool>=2:1: newer tool")
+        _package(db, "alpha", "1-1", shared + ["usr/bin/tool"], PROVIDES="tool=1:2\nbeta=2-1")
+        (self.root / "usr/bin").mkdir(parents=True)
+        (self.root / "usr/bin/tool").symlink_to("not-installed")
+        (self.root / "bin").symlink_to("usr/bin")
+
+    def query(self, *args, status=0):
+        result = subprocess.run(
+            [CLI, "--root", self.root, *args],
+            cwd=self.root, env=dict(os.environ, LC_ALL="C", TZ="UTC"),
+            text=True, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, status, result.stderr)
+        return result.stdout, result.stderr
+
+    def test_query(self):
+        self.assertEqual(self.query("-Q"), ("alpha 1-1\nbeta 2-1\n", ""))
+        self.assertEqual(
+            self.query("-Qq", "beta", "tool=1:2", "beta>=2", "local/alpha", "missing", status=1),
+            ("beta\nalpha\nalpha\nalpha\n", "error: package 'missing' was not found\n"),
+        )
+
+    def test_info(self):
+        info, warnings = self.query("-Qi", "alpha", "beta")
+        self.assertEqual(warnings, "")
+        self.assertIn("Required By     : beta\nOptional For    : beta\n", info)
+        self.assertIn("Installed Size  : 2.00 KiB\n", info)
+        self.assertIn("Build Date      : Thu Jan  1 00:00:01 1970\n", info)
+        self.assertIn("Optional Deps   : tool<1:3: extra support [installed]\n"
+                      "                  tool>=2:1: newer tool\n", info)
+
+    def test_list(self):
+        expected = (f"alpha {self.root}/usr/\nalpha {self.root}/usr/bin/\n"
+                    f"alpha {self.root}/usr/bin/tool\n")
+        self.assertEqual(self.query("-Ql", "alpha"), (expected, ""))
+
+    def test_owners(self):
+        self.assertEqual(self.query("-Qo", self.root / "bin/tool", self.root / "usr/bin"),
+                         (f"{self.root}/usr/bin/tool is owned by alpha 1-1\n"
+                          f"{self.root}/usr/bin/ is owned by alpha 1-1\n"
+                          f"{self.root}/usr/bin/ is owned by beta 2-1\n", ""))
+        (self.root / "usr/bin/tool").unlink()
+        self.assertEqual(self.query("-Qqo", "usr/bin/tool"), ("alpha\n", ""))
+        self.assertEqual(self.query("-Qo", "none/a", "none/b", status=2),
+                         ("", "error: No package owns none/a\nerror: No package owns none/b\n"))
+
+    def test_dangling_and_missing(self):
+        self.assertEqual(self.query("-Qk", "alpha"), ("alpha: 3 total files, 0 missing files\n", ""))
+        path = self.root / "usr/bin/tool"
+        path.unlink()
+        self.assertEqual(self.query("-Qk", "alpha", status=1),
+                         ("alpha: 3 total files, 1 missing file\n",
+                          f"warning: alpha: {path} (No such file or directory)\n"))
+
+    def test_parent_link(self):
+        directory = self.root / "usr/bin"
+        other = self.root.parent / "other"
+        directory.rename(other)
+        directory.symlink_to(other)
+        self.assertEqual(self.query("-Qqk", "alpha", status=1),
+                         (f"alpha {directory}/\nalpha {directory}/tool\n", ""))
+        self.assertEqual(self.query("-Qo", directory / "tool", status=1),
+                         ("", f"error: No package owns {directory}/tool\n"))
+
+    def test_database_link(self):
+        outside = self.root.parent / "outside"
+        (self.root / "var").rename(outside)
+        (self.root / "var").symlink_to(outside)
+        out, err = self.query("-Q", status=1)
+        self.assertEqual(out, "")
+        self.assertTrue(err)
+        self.assertEqual(self.query("--dbpath", outside / "lib/pacman", "-Q"),
+                         ("alpha 1-1\nbeta 2-1\n", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
