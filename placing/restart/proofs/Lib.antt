@@ -6,7 +6,7 @@ from RattleGenerated.Prelude use Bool, true, false, ◌≡◌, ℕ, not, refl
 from Rattle.restart.specs use next, slot
 from Rattle.restart.types.Action use Discard, Replay, Retire, Idle
 from Rattle.restart.types.Slot use Move, Done
-from Rattle.restart.types use Slot
+from Rattle.restart.types use Action, Slot
 
 pub discard_unpublished : (l v s : Bool) → next l v s ≡ Discard →
   (l ≡ false) × (v ≡ false) × (s ≡ true)
@@ -63,3 +63,30 @@ before_publish = (refl, refl)
 
 pub after_sync : (next true true false ≡ Retire) × (next false false false ≡ Idle)
 after_sync = (refl, refl)
+
+-- Durable events at a cut, in order. A discarded, unpublished stage
+-- returns to the initial state. Removing a published stage is distinct.
+-- The caller must establish the order with the sync barriers. In particular
+-- "complete" means *all* payload and database updates are durable.
+abbrev pub visible : Bool → Bool → Bool
+visible true false = true
+visible _ _ = false
+
+abbrev pub atCut : Bool → Bool → Bool → Bool → Action
+atCut prepared published removed retired =
+  next (visible published retired) (visible published retired) (visible prepared removed)
+
+pub ordered_cut : (prepared published changed complete removed retired : Bool) →
+  (published ≡ true → prepared ≡ true) →
+  (changed ≡ true → published ≡ true) →
+  (removed ≡ true → complete ≡ true) →
+  (retired ≡ true → removed ≡ true) →
+  (atCut prepared published removed retired ≡ Discard → changed ≡ false) ×
+  (atCut prepared published removed retired ≡ Retire → complete ≡ true) ×
+  (atCut prepared published removed retired ≡ Idle → changed ≡ true → complete ≡ true) ×
+  (changed ≡ true → complete ≡ false → atCut prepared published removed retired ≡ Replay)
+ordered_cut prepared published changed complete removed retired a b c d =
+  ((λ discard. grind), (λ retire. grind), (λ idle touched. grind), (λ touched unfinished. grind))
+
+pub damaged : (stage : Bool) → next true false stage ≡ Action.Stop
+damaged stage = refl

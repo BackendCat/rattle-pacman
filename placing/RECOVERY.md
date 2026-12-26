@@ -49,7 +49,9 @@ absence, so repeating them cannot rotate or append anything. A repeated
 crash during recovery preserves the same alternatives. A full disk can
 require more space before progress resumes. Before publication retry with
 the original request. After publication a caller that
-has kept exclusive control of the log can use recover without archives.
+has kept exclusive control of the log can use the library function
+`recover(root)` without archives. The command-line retry always needs
+the original signed archives.
 
 This argument assumes atomic rename on the same mount, stable inode numbers,
 a filesystem honoring file and directory fsync and crash-atomic namespace
@@ -139,7 +141,10 @@ Unaccounted links to files being replaced stop the transaction.
 
 New directories must grant their owner read and search permission. Replay
 has to open them, check their contents and sync them. A mode such as 0111
-or 0400 is refused even where pacman accepts it.
+or 0400 is refused even where pacman accepts it. Use a private root with
+no default POSIX ACL. The writer rejects default ACLs on existing parent
+directories before staging and checks for unexpected inherited file
+attributes before publishing the log.
 
 Existing directory permissions win. Otherwise the first package naming a
 directory sets its permissions. New directories receive the archive mtime
@@ -159,9 +164,17 @@ copies while the old versions still exist.
 ## Evidence
 
 The total Rattle functions in restart implement the log and slot tables.
-In the AnTT model, if each recorded inode survives under exactly one of its
-two assigned names, replay finishes every slot and a second replay has
-nothing to move. This includes arbitrary subsets of surviving renames.
+In [the AnTT model](restart/proofs/Lib.antt), `ordered_cut` assumes that
+publication follows preparation, changes follow publication, removing a
+published stage follows full sync, and retirement of the log follows
+removal of the stage. Under this order, an incomplete changed tree always
+selects replay. Discard implies no change to the installed tree. Retirement
+requires completion. A changed tree that selects idle must be complete.
+
+The `replay_all` theorem assumes each recorded inode survives under exactly
+one of its two assigned names. In that model, replay finishes every slot
+and a second replay has nothing to move. This includes arbitrary subsets
+of surviving renames.
 The files crate implements the rarch backup rule. The caller, archive
 parser, classification, protocol, filesystem calls and persistence
 assumptions are outside those proofs.

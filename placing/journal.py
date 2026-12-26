@@ -55,6 +55,10 @@ def _stage_file(fd, slot, path, entry, messages):
                 if exc.errno not in LIMITED:
                     raise
                 messages.add(f"Capability skipped on {path!r} ({entry.caps.hex()})")
+        expected = set(entry.attrs)
+        if entry.caps:
+            expected.add("security.capability")
+        require(set(os.listxattr(out)) <= expected, f"Unexpected inherited attributes at {path!r}")
         os.utime(out, ns=(entry.ns, entry.ns))
         os.fsync(out)
     finally:
