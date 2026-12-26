@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use
   Bool, Option, List, Some, None, [], cond, eqb, ltb, leb, length, true, false, ℕ, not,
   ◌∷◌, ◌++◌, ◌≡◌, ◌&&◌, ◌||◌, refl
-from Rattle.metadata.types use Phase, Component, Row
+from Rattle.metadata.types use Phase, Component, Row, Document
 from Rattle.metadata.types.Phase use Start, Key, Space, Value, Done, Bad
 from Rattle.metadata.types.Component use Empty, Dot, Pair, Normal, Unsafe
 
@@ -55,3 +55,34 @@ parent : relative [ 97, 47, 46, 46, 47, 98 ] ≡ false
 parent = refl
 hidden : relative [ 97, 47, 46, 98 ] ≡ true
 hidden = refl
+
+abbrev pub comment : List ℕ → Bool
+comment [] = false
+comment (b ∷ _) = eqb b 35
+abbrev pub accept : Document → Option Row → Document
+accept d None = record d { valid = false; line = [] }
+accept d (Some r) = record d { header = false; line = []; rows = d.rows ++ [ r ] }
+abbrev pub valueRow : List ℕ → Row
+valueRow line = record { key = []; value = line; phase = Value }
+abbrev pub finish : Document → Bool → Document
+finish d s = cond (eqb (length d.line) 0) (record d { header = true })
+  (cond (s && not d.header) (record d { line = []; rows = d.rows ++ [ valueRow d.line ] })
+  (cond (s || not (comment d.line)) (accept d (parse d.line s)) (record d { line = [] })))
+abbrev pub consume : Document → ℕ → Bool → Document
+consume d b s = cond (eqb b 10) (finish d s) (record d { line = d.line ++ [ b ] })
+abbrev pub read : Document → List ℕ → Bool → Document
+read d [] s = finish d s
+read d (b ∷ bs) s = read (consume d b s) bs s
+abbrev pub blank : Document
+blank = record { rows = []; line = []; header = true; valid = true }
+abbrev pub document : List ℕ → Bool → Option (List Row)
+document bs s = let d = read blank bs s in cond d.valid (Some d.rows) None
+
+-- An equals sign after the separator belongs to the value.
+equals : document [ 97, 32, 61, 32, 98, 61, 99 ] false ≡
+  Some [ record { key = [ 97 ]; value = [ 98, 61, 99 ]; phase = Value } ]
+equals = refl
+-- Percent signs within a file list belong to the path.
+percent : document [ 37, 65, 37, 10, 37, 66, 37 ] true ≡
+  Some [ record { key = [ 65 ]; value = []; phase = Done }, valueRow [ 37, 66, 37 ] ]
+percent = refl

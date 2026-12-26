@@ -6,22 +6,17 @@ use std::io::{BufWriter, Read, Write};
 use version::{Op, Sign};
 fn rows(data: &[u8], section: bool) -> Option<Vec<u8>> {
     let mut output = vec![b'+'];
-    let mut header = true;
-    for line in data.split(|&b| b == 10) {
-        if line.is_empty() { header = true; continue; }
-        if !section && line[0] == b'#' { continue; }
-        if section && !header {
+    for row in metadata::document(data, section)? {
+        if section && row.key.is_empty() {
             output.push(b'V');
-            output.extend_from_slice(line);
+            output.extend_from_slice(&row.value);
         } else {
-            let row = metadata::parse(line, section)?;
             output.push(b'H');
             output.extend_from_slice(&row.key);
             if !section {
                 output.push(9);
                 output.extend_from_slice(&row.value);
             }
-            header = false;
         }
         output.push(10);
     }

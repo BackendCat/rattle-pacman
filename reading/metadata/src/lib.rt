@@ -85,3 +85,52 @@ pub fn relative(bytes: &[u8]) -> bool
     }
     matches!(c, Component::Normal)
 }
+
+#[derive(Drop)]
+struct Document {
+    rows: Vec<Row>,
+    line: Vec<u8>,
+    header: bool,
+    valid: bool,
+}
+
+fn finish(mut d: Document, sections: bool) -> Document
+    ensures { result ≡ specs.finish d sections }
+{
+    if d.line.is_empty() {
+        d.header = true;
+    } else if sections && !d.header {
+        d.rows.push(Row { key: Vec::new(), value: d.line, phase: Phase::Value });
+        d.line = Vec::new();
+    } else {
+        if sections || d.line.first() != Some(&35) {
+            match parse(&d.line, sections) {
+                Some(r) => { d.rows.push(r); d.header = false; }
+                None => { d.valid = false; }
+            }
+        }
+        d.line = Vec::new();
+    }
+    d
+}
+
+fn consume(mut d: Document, b: u8, sections: bool) -> Document
+    ensures { result ≡ specs.consume d b sections }
+{
+    if b == 10 { return finish(d, sections); }
+    d.line.push(b);
+    d
+}
+
+/// Section headers have a nonempty key. Subsequent values have an empty key.
+/// In assignment mode every row has a key. Blank lines and initial # comments are skipped.
+pub fn document(bytes: &[u8], sections: bool) -> Option<Vec<Row>>
+    ensures { result ≡ specs.document bytes.now sections }
+{
+    let mut d = Document { rows: Vec::new(), line: Vec::new(), header: true, valid: true };
+    for &b in bytes {
+        d = consume(d, b, sections);
+    }
+    d = finish(d, sections);
+    if d.valid { Some(d.rows) } else { None }
+}
