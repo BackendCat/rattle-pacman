@@ -1,0 +1,119 @@
+//! The projection used for package decisions. Keep the original rows for other fields.
+#![targets("x86_64-linux")]
+#![total]
+
+use metadata::Row;
+use record::Record;
+
+/// A repeated key retains input order. A section ends at the next nonempty key.
+pub fn values(rows: &[Row], key: &[u8], sections: bool) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.column rows.now key.now sections false [] }
+{
+    let mut selected = false;
+    let mut out = Vec::new();
+    for row in rows {
+        if !row.key.is_empty() {
+            selected = row.key.as_slice() == key;
+        }
+        if selected && (!sections || row.key.is_empty()) {
+            out.push(row.value.clone());
+        }
+    }
+    out
+}
+
+fn scalar(rows: &[Row], key: &[u8], sections: bool) -> Vec<u8>
+    ensures { result ≡ specs.scalar rows.now key.now sections }
+{
+    let all = values(rows, key, sections);
+    if let Some(v) = all.first() { v.clone() } else { Vec::new() }
+}
+
+/// Take the first scalar or empty bytes. Validate identity and uniqueness before installation.
+pub fn pkginfo(rows: &[Row]) -> Record
+    ensures { result ≡ specs.pkginfo rows.now }
+{
+    Record {
+        name: scalar(rows, b"pkgname", false),
+        version: scalar(rows, b"pkgver", false),
+        arch: scalar(rows, b"arch", false),
+        provides: values(rows, b"provides", false),
+        depends: values(rows, b"depend", false),
+        optdepends: values(rows, b"optdepend", false),
+        conflicts: values(rows, b"conflict", false),
+        replaces: values(rows, b"replaces", false),
+        groups: values(rows, b"group", false),
+        backup: values(rows, b"backup", false),
+        size: scalar(rows, b"size", false),
+        sha256: Vec::new(),
+        filename: Vec::new(),
+    }
+}
+
+/// Take the first scalar or empty bytes. Validate identity and uniqueness before installation.
+pub fn sync(rows: &[Row]) -> Record
+    ensures { result ≡ specs.sync rows.now }
+{
+    Record {
+        name: scalar(rows, b"NAME", true),
+        version: scalar(rows, b"VERSION", true),
+        arch: scalar(rows, b"ARCH", true),
+        provides: values(rows, b"PROVIDES", true),
+        depends: values(rows, b"DEPENDS", true),
+        optdepends: values(rows, b"OPTDEPENDS", true),
+        conflicts: values(rows, b"CONFLICTS", true),
+        replaces: values(rows, b"REPLACES", true),
+        groups: values(rows, b"GROUPS", true),
+        backup: Vec::new(),
+        size: scalar(rows, b"ISIZE", true),
+        sha256: scalar(rows, b"SHA256SUM", true),
+        filename: scalar(rows, b"FILENAME", true),
+    }
+}
+
+/// Take the first scalar or empty bytes. Validate identity and uniqueness before installation.
+pub fn local(rows: &[Row]) -> Record
+    ensures { result ≡ specs.local rows.now }
+{
+    Record {
+        name: scalar(rows, b"NAME", true),
+        version: scalar(rows, b"VERSION", true),
+        arch: scalar(rows, b"ARCH", true),
+        provides: values(rows, b"PROVIDES", true),
+        depends: values(rows, b"DEPENDS", true),
+        optdepends: values(rows, b"OPTDEPENDS", true),
+        conflicts: values(rows, b"CONFLICTS", true),
+        replaces: values(rows, b"REPLACES", true),
+        groups: values(rows, b"GROUPS", true),
+        backup: values(rows, b"BACKUP", true),
+        size: scalar(rows, b"SIZE", true),
+        sha256: Vec::new(),
+        filename: Vec::new(),
+    }
+}
+
+/// Read a sync desc or a .PKGINFO document, retaining repeated dependencies.
+pub fn parse(bytes: &[u8], sections: bool) -> Option<Record>
+    ensures { result ≡ specs.project (specs.document bytes.now sections) sections }
+{
+    let rows = match metadata::document(bytes, sections) {
+        None => return None,
+        Some(rows) => rows,
+    };
+    if sections { Some(sync(&rows)) } else { Some(pkginfo(&rows)) }
+}
+
+/// The local format separates scalar fields and backup entries into two documents.
+pub fn installed(desc: &[u8], files: &[u8]) -> Option<Record>
+    ensures { result ≡ specs.installed (specs.document desc.now true) (specs.document files.now true) }
+{
+    let mut result = match metadata::document(desc, true) {
+        None => return None,
+        Some(rows) => local(&rows),
+    };
+    match metadata::document(files, true) {
+        None => return None,
+        Some(rows) => result.backup = values(&rows, b"BACKUP", true),
+    }
+    Some(result)
+}

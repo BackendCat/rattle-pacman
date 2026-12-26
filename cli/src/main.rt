@@ -4,6 +4,25 @@
 
 use std::io::{BufWriter, Read, Write};
 use version::{Op, Sign};
+
+fn lists(data: &[u8]) -> Option<Vec<u8>> {
+    let rows = metadata::document(data, true)?;
+    let mut output = vec![b'+'];
+    for key in [b"FILES".as_slice(), b"BACKUP".as_slice()] {
+        let count = rows.iter().filter(|r| r.key == key).count();
+        if count > 1 { return None; }
+        if count == 0 { continue; }
+        output.push(b'H');
+        output.extend_from_slice(key);
+        output.push(10);
+        for v in fields::values(&rows, key, true) {
+            output.push(b'V');
+            output.extend_from_slice(&v);
+            output.push(10);
+        }
+    }
+    Some(output)
+}
 fn rows(data: &[u8], section: bool) -> Option<Vec<u8>> {
     let mut output = vec![b'+'];
     for row in metadata::document(data, section)? {
@@ -53,6 +72,10 @@ fn main() {
                     }
                     _ => out.write_all(b"!").unwrap(),
                 }
+            }
+            b'L' => {
+                let parsed = lists(data);
+                out.write_all(parsed.as_deref().unwrap_or(b"!")).unwrap();
             }
             b'D' | b'A' => {
                 let parsed = rows(data, command == b'D');

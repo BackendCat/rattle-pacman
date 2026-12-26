@@ -40,8 +40,8 @@ class Package:
     buildinfo: dict[str, list[str]] = field(default_factory=dict)
 
 
-def _documents(data, *, sections=True):
-    for response in batch(b"D" if sections else b"A", data):
+def _documents(data, *, sections=True, lists=False):
+    for response in batch(b"L" if lists else b"D" if sections else b"A", data):
         if not response.startswith(b"+"):
             raise ValueError("malformed section header or assignment")
         result = {}
@@ -109,9 +109,10 @@ def _validate(packages):
 
 def _decode(records):
     packages = {}
-    docs = _documents([raw for desc, files, _ in records.values() for raw in (desc, files)])
+    docs = _documents([desc for desc, _, _ in records.values()])
+    entries = _documents([files for _, files, _ in records.values()], lists=True)
     for folder, (_, _, script) in records.items():
-        about, lists = next(docs), next(docs)
+        about, lists = next(docs), next(entries)
         name, version = _identity(about)
         if folder != f"{name}-{version}" or name in packages:
             raise ValueError(f"duplicate or mismatched package {folder!r}")

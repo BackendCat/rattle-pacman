@@ -2,5 +2,5 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "kernel",
-    deps = ["//reading/version", "//reading/metadata", "@rattle//library/std"],
+    deps = ["//reading/version", "//reading/metadata", "//reading/fields", "@rattle//library/std"],
 )

@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from RattleGenerated.Prelude use ◌≡◌, ◌++◌, false, []
+from Rattle.fields.crate.given use values-given
+from Rattle.fields.specs use column
+
+abbrev pub values {𝓁} : values-given {𝓁, _}
+values = record {
+  loop-row = λ n. column n.row-iterator n.key.now n.sections n.selected n.out ≡
+    column n.rows.now n.key.now n.sections false [];
+}

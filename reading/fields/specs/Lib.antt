@@ -1,0 +1,120 @@
+from RattleGenerated.Prelude use
+  Bool, List, [], cond, eqb, length, false, true, ℕ, not, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, refl
+from Rattle.metadata.types use Row
+pub from Rattle.metadata.specs use document
+from RattleGenerated.Prelude use Option, Some, None
+from Rattle.record.types use Record
+from Rattle.core.specs.Traits.Cmp use list_eq
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+abbrev pub column : List Row → Bytes → Bool → Bool → List Bytes → List Bytes
+column [] _ _ _ out = out
+column (r ∷ rs) k s prev out =
+  let continuation = eqb (length r.key) 0 in
+  let active = cond continuation prev (list_eq eqb r.key k) in
+  column rs k s active (cond (active && (not s || continuation)) (out ++ [ r.value ]) out)
+abbrev pub first : List Bytes → Bytes
+first [] = []
+first (v ∷ _) = v
+abbrev pub scalar : List Row → Bytes → Bool → Bytes
+scalar rs k s = first (column rs k s false [])
+
+abbrev pub pkginfo : List Row → Record
+pkginfo rs = record {
+  -- pkgname
+  name = scalar rs [ 112, 107, 103, 110, 97, 109, 101 ] false;
+  -- pkgver
+  version = scalar rs [ 112, 107, 103, 118, 101, 114 ] false;
+  -- arch
+  arch = scalar rs [ 97, 114, 99, 104 ] false;
+  -- provides
+  provides = column rs [ 112, 114, 111, 118, 105, 100, 101, 115 ] false false [];
+  -- depend
+  depends = column rs [ 100, 101, 112, 101, 110, 100 ] false false [];
+  -- optdepend
+  optdepends = column rs [ 111, 112, 116, 100, 101, 112, 101, 110, 100 ] false false [];
+  -- conflict
+  conflicts = column rs [ 99, 111, 110, 102, 108, 105, 99, 116 ] false false [];
+  -- replaces
+  replaces = column rs [ 114, 101, 112, 108, 97, 99, 101, 115 ] false false [];
+  -- group
+  groups = column rs [ 103, 114, 111, 117, 112 ] false false [];
+  -- backup
+  backup = column rs [ 98, 97, 99, 107, 117, 112 ] false false [];
+  -- size
+  size = scalar rs [ 115, 105, 122, 101 ] false;
+  -- -
+  sha256 = [];
+  -- -
+  filename = [];
+}
+
+abbrev pub sync : List Row → Record
+sync rs = record {
+  -- NAME
+  name = scalar rs [ 78, 65, 77, 69 ] true;
+  -- VERSION
+  version = scalar rs [ 86, 69, 82, 83, 73, 79, 78 ] true;
+  -- ARCH
+  arch = scalar rs [ 65, 82, 67, 72 ] true;
+  -- PROVIDES
+  provides = column rs [ 80, 82, 79, 86, 73, 68, 69, 83 ] true false [];
+  -- DEPENDS
+  depends = column rs [ 68, 69, 80, 69, 78, 68, 83 ] true false [];
+  -- OPTDEPENDS
+  optdepends = column rs [ 79, 80, 84, 68, 69, 80, 69, 78, 68, 83 ] true false [];
+  -- CONFLICTS
+  conflicts = column rs [ 67, 79, 78, 70, 76, 73, 67, 84, 83 ] true false [];
+  -- REPLACES
+  replaces = column rs [ 82, 69, 80, 76, 65, 67, 69, 83 ] true false [];
+  -- GROUPS
+  groups = column rs [ 71, 82, 79, 85, 80, 83 ] true false [];
+  -- -
+  backup = [];
+  -- ISIZE
+  size = scalar rs [ 73, 83, 73, 90, 69 ] true;
+  -- SHA256SUM
+  sha256 = scalar rs [ 83, 72, 65, 50, 53, 54, 83, 85, 77 ] true;
+  -- FILENAME
+  filename = scalar rs [ 70, 73, 76, 69, 78, 65, 77, 69 ] true;
+}
+
+abbrev pub local : List Row → Record
+local rs = record {
+  -- NAME
+  name = scalar rs [ 78, 65, 77, 69 ] true;
+  -- VERSION
+  version = scalar rs [ 86, 69, 82, 83, 73, 79, 78 ] true;
+  -- ARCH
+  arch = scalar rs [ 65, 82, 67, 72 ] true;
+  -- PROVIDES
+  provides = column rs [ 80, 82, 79, 86, 73, 68, 69, 83 ] true false [];
+  -- DEPENDS
+  depends = column rs [ 68, 69, 80, 69, 78, 68, 83 ] true false [];
+  -- OPTDEPENDS
+  optdepends = column rs [ 79, 80, 84, 68, 69, 80, 69, 78, 68, 83 ] true false [];
+  -- CONFLICTS
+  conflicts = column rs [ 67, 79, 78, 70, 76, 73, 67, 84, 83 ] true false [];
+  -- REPLACES
+  replaces = column rs [ 82, 69, 80, 76, 65, 67, 69, 83 ] true false [];
+  -- GROUPS
+  groups = column rs [ 71, 82, 79, 85, 80, 83 ] true false [];
+  -- BACKUP
+  backup = column rs [ 66, 65, 67, 75, 85, 80 ] true false [];
+  -- SIZE
+  size = scalar rs [ 83, 73, 90, 69 ] true;
+  -- -
+  sha256 = [];
+  -- -
+  filename = [];
+}
+
+abbrev pub project : Option (List Row) → Bool → Option Record
+project None _ = None
+project (Some rs) s = Some (cond s (sync rs) (pkginfo rs))
+abbrev pub installed : Option (List Row) → Option (List Row) → Option Record
+installed (Some desc) (Some files) = Some (record (local desc) {
+  backup = column files [ 66, 65, 67, 75, 85, 80 ] true false [];
+})
+installed _ _ = None
