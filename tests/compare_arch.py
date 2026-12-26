@@ -92,12 +92,18 @@ def compare_repo(path, raw, reader):
 
 def check_snapshot(root, pacman, oracle, reader):
     versions, targets, rows, lists = [], [], {}, {}
+    if reader:
+        from rp.sync import _render
+        rendered = {}
+        render_args = argparse.Namespace(packages=None, print_format='\t'.join('%' + c for c in FORMAT))
     for repo in ('core', 'extra'):
         sync = root / 'db' / 'sync'
         path = sync / f'{repo}.db'
         raw = database(path)
         if reader:
             compare_repo(path, raw, reader)
+            for name, record in reader.repository(path).items():
+                rendered[name] = _render(record, repo, render_args).encode()
         path = sync / f'{repo}.files'
         full = database(path)
         equal(repo, raw.keys(), full.keys())
@@ -124,6 +130,8 @@ def check_snapshot(root, pacman, oracle, reader):
         name = line.split(b'\t', 1)[0].decode()
         equal(name, name in seen, False)
         seen.add(name)
+        if reader:
+            equal(f'{name} --print-format', rendered[name], line)
         for key, value in zip(KEYS, line.split(b'\t'), strict=True):
             expected = ' '.join(rows[name].get(key, []))
             if key == 'BUILDDATE':

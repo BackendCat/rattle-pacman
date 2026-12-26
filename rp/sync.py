@@ -3,7 +3,7 @@ import argparse
 import os
 import re
 from pathlib import Path
-from urllib.parse import urlsplit, unquote
+from urllib.parse import urlsplit, unquote, quote
 
 import solving
 from . import query, reader
@@ -70,18 +70,34 @@ def _repositories(specs):
 
 def filename(p):
     name = reader._one(p.fields, "FILENAME")
-    if not re.fullmatch(r"[a-zA-Z0-9+_@:~.-]+\.pkg\.tar\.(?:zst|xz)", name):
+    if not re.fullmatch(r"[a-zA-Z0-9_@+][!-.0-~]*\.pkg\.tar\.(?:zst|xz)", name):
         raise ValueError(f"invalid archive file name {name!r}")
     return name
 
 
+_PRINT_FIELDS = dict(zip("eaghmspuCDGHLMOPR",
+    ("BASE", "ARCH", "PGPSIG", "SHA256SUM", "MD5SUM", "CSIZE", "PACKAGER", "URL",
+     "CHECKDEPENDS", "DEPENDS", "GROUPS", "CONFLICTS", "LICENSE", "MAKEDEPENDS",
+     "OPTDEPENDS", "PROVIDES", "REPLACES"), strict=True))
+_PRINT_FIELDS["d"] = "DESC"
+
+
 def _render(p, repo, args):
-    location = filename(p)
+    location = name = filename(p)
     if args.packages:
-        location = (args.packages / location).as_uri().replace("%3A", ":")
-    values = {"%": "%", "n": p.name, "v": p.version, "r": repo, "l": location,
-              "s": p.fields.get("CSIZE", ["0"])[0], "h": p.fields.get("SHA256SUM", [""])[0]}
-    return re.sub(r"%([%nvrlsh])", lambda m: values[m[1]], args.print_format or "%l")
+        location = "file://" + quote(str(args.packages / name), safe="/:@+")
+    values = {"n": p.name, "v": p.version, "r": repo, "l": location, "f": name}
+
+    def expand(match):
+        code = match[1]
+        if code == "b":
+            return query._date(reader._one(p.fields, "BUILDDATE"))
+        if code in _PRINT_FIELDS:
+            return " ".join(p.fields.get(_PRINT_FIELDS[code], ()))
+        return values.get(code, match[0])
+
+    # Unknown codes and %% pass through. Do not rescan package text as a format.
+    return re.sub(r"%([a-zA-Z])", expand, args.print_format or "%l")
 
 
 def _installed(root):
