@@ -33,7 +33,7 @@ def local(root):
     require(root.stat("var/lib/pacman/db.lck") is None, "The pacman database is locked")
     if root.stat(DB) is None or not root.names(DB):
         return {}
-    require(root.read(VERSION) == b"9\n", "Expected local database version 9")
+    require(root.stat(VERSION) and root.stat(VERSION).st_nlink == 1 and root.read(VERSION) == b"9\n", "Expected local database version 9")
     packages = {}
     for leaf in sorted(root.names(DB)):
         if leaf == "ALPM_DB_VERSION":

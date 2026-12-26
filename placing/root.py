@@ -75,7 +75,8 @@ class Root:
         with self.directory(path) as fd:
             return os.listdir(fd)
 
-    def read(self, path, limit=64 << 20):
+    @contextmanager
+    def regular(self, path, limit=64 << 20):
         info = self.stat(path)
         require(info is not None and stat.S_ISREG(info.st_mode) and info.st_size <= limit,
                 f"Expected a regular file of at most {limit} bytes at {path!r}")
@@ -83,9 +84,13 @@ class Root:
         try:
             if not os.path.samestat(info, os.fstat(fd)):
                 raise Refusal(f"File changed during observation at {path!r}")
+            yield fd, info
+        finally:
+            os.close(fd)
+
+    def read(self, path, limit=64 << 20):
+        with self.regular(path, limit) as (fd, info):
             with os.fdopen(fd, "rb", closefd=False) as f:
                 data = f.read(limit + 1)
             require(len(data) == info.st_size, f"Short or changing file at {path!r}")
             return data
-        finally:
-            os.close(fd)
