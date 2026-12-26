@@ -7,7 +7,61 @@ loader and pacman from the supplied tree. No pacman configuration is needed.
 import argparse
 import os
 import subprocess
+import sys
 from pathlib import Path
+
+
+def compare_records(db, checkout):
+    # Decode the raw files separately so even undisplayed fields are checked.
+    sys.path[:0] = [str(checkout), str(Path(__file__).resolve().parent)]
+    from rp import reader
+    from compare_arch import check_fields, check_tree, equal
+
+    def sections(path):
+        fields = {}
+        data = path.read_bytes().rstrip(b"\n")
+        for block in data.split(b"\n\n") if data else ():
+            tag, *values = block.decode().split("\n")
+            key = tag[1:-1]
+            equal("section", tag, f"%{key}%")
+            equal("duplicate", key in fields, False)
+            fields[key] = values
+        return fields
+
+    packages = reader.local(db)
+    fields = values = files = backups = scripts = mtree = 0
+    local = db / "local"
+    equal("database version", (local / "ALPM_DB_VERSION").read_bytes().strip(), b"9")
+    folders = {f"{p.name}-{p.version}" for p in packages.values()}
+    equal("folder names", folders, {d.name for d in local.iterdir()} - {"ALPM_DB_VERSION"})
+    for p in packages.values():
+        directory = local / f"{p.name}-{p.version}"
+        raw = sections(directory / "desc")
+        check_fields(p.name, p.fields, raw)
+        equal(p.name, [p.name], raw["NAME"])
+        equal(p.name, [p.version], raw["VERSION"])
+        fields += len(raw)
+        values += sum(map(len, raw.values()))
+        listing = sections(directory / "files")
+        equal(p.name, list(p.files), listing.pop("FILES", []))
+        expected = {}
+        for row in listing.pop("BACKUP", []):
+            name, digest = row.split("\t")
+            equal("duplicate backup", name in expected, False)
+            expected[name] = None if digest == "(null)" else digest
+        equal(p.name, listing, {})
+        equal(p.name, p.backup, expected)
+        files += len(p.files)
+        backups += len(p.backup)
+        equal(p.name, p.script, (directory / "install").is_file())
+        scripts += p.script
+        rows = reader.installed_defaults(db, p)
+        if (directory / "mtree").exists():
+            mtree += check_tree((directory / "mtree").read_bytes(), rows)
+        else:
+            equal(p.name, rows, {})
+    print(f"v9 matched {fields} desc fields, {values} values, {files} files, "
+          f"{backups} backup rows, {scripts} script markers, {mtree} mtree entries")
 
 
 def main():
@@ -43,6 +97,7 @@ def main():
                                  f"for {len(targets)} targets")
         return ref.stdout.splitlines()
 
+    compare_records(root / "var/lib/pacman", candidate[0].parent)
     for mode in ("-Q", "-Qi", "-Qk", "-Ql"):
         lines = compare(mode)
         print(f"{mode} matched {len(lines)} lines")

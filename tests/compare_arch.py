@@ -15,6 +15,7 @@ import gzip
 import itertools
 import os
 import re
+import random
 import subprocess
 import sys
 import tarfile
@@ -150,6 +151,13 @@ def check_snapshot(root, pacman, oracle, reader):
             answer = run(CLI, mode, *repos)
             equal(mode, answer, run(*pacman, mode))
             print(mode, len(answer.splitlines()), 'lines matched')
+        for args in (('-Si', targets[0], 'missing-target', 'no-such-repo/x', targets[-1]),
+                     ('-Ssq', '[[:digit:]]'), ('-Ssq', 'libstdc++'), ('-Ssq', 'libc++')):
+            ref, actual = (subprocess.run([*cmd, *args], timeout=30, capture_output=True)
+                           for cmd in (pacman, [CLI, *repos]))
+            for key in ('returncode', 'stdout', 'stderr'):
+                equal((args, key), getattr(actual, key), getattr(ref, key))
+        print('Mixed sync targets and three searches matched')
     return targets, rows, lists, versions
 
 
@@ -165,6 +173,15 @@ def check_versions(versions, oracle, engine):
                 equal(pair, result, want)
         total += len(pairs)
     print(len(set(versions)), 'distinct versions,', total, 'ordered pairs')
+
+
+def edge_versions(oracle, engine):
+    # Delimiters, zero runs and last alphabetic runs interact in comparisons.
+    generator = random.Random(26)
+    for _ in range(16):
+        versions = [''.join(generator.choices('ab01._+', k=generator.randrange(1, 10)))
+                    for _ in range(256)]
+        check_versions(versions, oracle, engine)
 
 
 def relation(expression):
@@ -356,6 +373,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scratch', type=Path)
     parser.add_argument('arch', type=Path)
+    parser.add_argument('--edge-versions', action='store_true',
+                        help='also compare 16 deterministic batches of 256 squared pairs')
     parser.add_argument('--oracle-only', action='store_true')
     parser.add_argument('--packages', choices=['none', 'sample', 'all'], default='none')
     args = parser.parse_args()
@@ -391,6 +410,8 @@ Server = file:///invalid
         oracle = [*loader, executable]
         targets, rows, lists, versions = check_snapshot(root, pacman, oracle, reader)
         check_versions(versions, oracle, engine)
+        if args.edge_versions:
+            edge_versions(oracle, engine)
         check_dependencies(root, targets, rows, oracle, engine)
         if args.packages != 'none':
             check_packages(args.packages, root, pacman, reader, targets, rows, lists)
