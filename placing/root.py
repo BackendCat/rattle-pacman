@@ -71,6 +71,15 @@ class Root:
         with self.directory(folder) as fd:
             yield fd, leaf
 
+    def writable(self, plan):
+        # All missing parents will be created with private permissions.
+        paths = plan.put.keys() | plan.dirs.keys() | plan.unlink | plan.prune
+        parents = {p.rpartition("/")[0] for p in paths} - plan.dirs.keys()
+        for p in parents | {""}:
+            with self.directory(p) as fd:
+                require(os.access(".", os.W_OK | os.X_OK, dir_fd=fd, effective_ids=True),
+                        f"Cannot write in directory {p or '.'!r}")
+
     def names(self, path):
         with self.directory(path) as fd:
             return os.listdir(fd)
