@@ -152,10 +152,11 @@ def prepare(root, archives, remove, dependencies, hold, skip):
     require(not overlap, f"File and directory conflict at {min(overlap, default='')!r}")
     files(root, plan, old, incoming, outgoing, added, names | folders, hold, skip)
     now = time.time_ns()
-    database(root, plan, old, retired, incoming, dependencies, now)
+    database(root, plan, old, retired, incoming, dependencies, now, skip)
 
     needed = {x for x in dirs if x not in skip}
     needed.update(p for x in needed | plan.put.keys() for p in parents(x))
+    retired_dirs = old_dirs - kept_dirs
     for path in needed | old_dirs:
         st = root.stat(path)
         require(not st or stat.S_ISDIR(st.st_mode), f"Directory conflict at {path!r}")
@@ -163,7 +164,7 @@ def prepare(root, archives, remove, dependencies, hold, skip):
             entry = dirs.get(path, Entry("dir", mode=0o755, ns=now))
             require(entry.mode & 0o500 == 0o500, f"Inaccessible directory at {path!r}")
             plan.dirs[path] = entry
-        if st and path in old_dirs - kept_dirs and path not in needed and path not in parents(DB):
+        if st and path in retired_dirs and path not in needed and path not in parents(DB):
             plan.prune.add(path)
     for path, entry in plan.put.items():
         if entry.kind == "hard":

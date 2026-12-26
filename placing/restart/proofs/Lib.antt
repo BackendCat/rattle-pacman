@@ -2,10 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
-from RattleGenerated.Prelude use Bool, true, false, ◌≡◌
+from RattleGenerated.Prelude use Bool, true, false, ◌≡◌, ℕ, not, refl
 from Rattle.restart.specs use next, slot
-from Rattle.restart.types.Action use Discard, Replay, Retire
+from Rattle.restart.types.Action use Discard, Replay, Retire, Idle
 from Rattle.restart.types.Slot use Move, Done
+from Rattle.restart.types use Slot
 
 pub discard_unpublished : (l v s : Bool) → next l v s ≡ Discard →
   (l ≡ false) × (v ≡ false) × (s ≡ true)
@@ -24,3 +25,41 @@ installed s d h = (grind, grind)
 
 pub pending : (s d : Bool) → slot s d ≡ Move → (s ≡ true) × (d ≡ false)
 pending s d h = (grind, grind)
+
+-- Disk model at a cut. Publication is atomic. The log is validated before
+-- use. For each slot the synced inode survives under exactly one name.
+-- A filesystem, a loader and a writer that establish this premise are
+-- outside this theorem.
+
+abbrev pub Atomic : Bool → Bool → Type 0
+Atomic source destination = source ≡ not destination
+
+-- Project the effect of a recovery action onto the two names.
+abbrev pub sourceAfter : Slot → Bool → Bool
+sourceAfter Move _ = false
+sourceAfter _ s = s
+
+abbrev pub destAfter : Slot → Bool → Bool
+destAfter Move _ = true
+destAfter _ d = d
+
+abbrev pub Finished : Bool → Bool → Type 0
+Finished s d = (sourceAfter (slot s d) s ≡ false) × (destAfter (slot s d) d ≡ true)
+  × (slot (sourceAfter (slot s d) s) (destAfter (slot s d) d) ≡ Done)
+
+pub convergence : (s d : Bool) → Atomic s d → Finished s d
+convergence false false h = absurd (grind only h)
+convergence true false h = (refl, refl, refl)
+convergence false true h = (refl, refl, refl)
+convergence true true h = absurd (grind only h)
+
+-- No order assumption. Every subset of renames may already be visible.
+pub replay_all : (s d : ℕ → Bool) → ((i : ℕ) → Atomic (s i) (d i)) →
+  (next true true true ≡ Replay) × ((i : ℕ) → Finished (s i) (d i))
+replay_all s d valid = (refl, λ i. convergence (s i) (d i) (valid i))
+
+pub before_publish : (next false false true ≡ Discard) × (next false false false ≡ Idle)
+before_publish = (refl, refl)
+
+pub after_sync : (next true true false ≡ Retire) × (next false false false ≡ Idle)
+after_sync = (refl, refl)
