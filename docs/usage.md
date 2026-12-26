@@ -128,7 +128,10 @@ Use Rattle targets `//reading/version`, `//reading/metadata`, `//reading/fields`
 `fields::parse(bytes, false)` selects a package record from decompressed PKGINFO.
 Pass true for a sync desc. `fields::installed(desc, files)` joins local metadata.
 These projections use the first scalar value, or empty bytes when absent.
-Callers must check identity, uniqueness and required fields before use.
+Use `fields::package_name` and `fields::package_version` for the two identity fields.
+Check uniqueness and required fields separately before use. The complete version format
+is `[epoch:]pkgver-pkgrel`. The upstream part uses printable non-space ASCII except
+`:`, `/`, `-`, `<`, `>` and `=`. A relation can have a shorter comparison value.
 `metadata::document` retains repeated assignments and unknown keys.
 See [proof scope](guarantees.md) for the byte grammars and source files.
 

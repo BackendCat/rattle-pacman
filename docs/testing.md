@@ -24,6 +24,9 @@ python3 -IB tests/prepare_arch.py "$scratch"
 python3 -IB tests/compare_arch.py "$scratch" "$ARCH" --packages all
 ```
 
+Add `--edge-versions` to the last command to compare another 1,048,576 generated
+pairs. These include changes of character class, leading zeroes and repeated delimiters.
+
 The reference runs against isolated databases with temporary configuration.
 It uses print mode for archive fields and makes no transaction.
 The [ABI probe](../tests/arch_oracle.c) calls the installed binary library for
@@ -40,6 +43,8 @@ On 2026-12-26, x86-64, pacman 7.1.0, libalpm 16.0.1, C locale and UTC.
 The installed query fixture was the public 2026-12-01 Arch bootstrap.
 The five query modes agreed on bytes and exit statuses. The ownership test covered
 32,121 different paths. File listing and ownership each printed 35,727 lines.
+The independent database check matched 2,202 description fields with 2,898 values,
+113 backup rows, nine script markers and 36,012 mtree entries.
 
 The sync fixture used all 300 core packages and 350 extra packages no larger than
 1 MiB compressed, sorted by the SHA-256 of the name before selection. Snapshot digests follow.
