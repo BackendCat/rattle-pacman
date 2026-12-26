@@ -1,0 +1,5 @@
+"""Read Arch package metadata and query a local database with Rattle."""
+
+module(name = "rattle_pacman")
+bazel_dep(name = "rattle")
+local_path_override(module_name = "rattle", path = ".cache/upstream/rattle")

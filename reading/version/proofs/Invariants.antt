@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.version.crate.given use relation-given
+from Rattle.version.specs use scan, initial
+from RattleGenerated.Prelude use ◌≡◌, [], length
+
+abbrev pub relation {𝓁} : relation-given {𝓁, _}
+relation = record {
+  loop-b = λ now. scan now.r now.b-iterator ≡ scan initial now.bytes.now;
+}

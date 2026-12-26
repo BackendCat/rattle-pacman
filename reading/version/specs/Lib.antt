@@ -1,0 +1,70 @@
+from RattleGenerated.Prelude use
+  Bool, Option, List, Some, None, [], cond, eqb, ltb, leb, length, true, false, ℕ, not,
+  ◌∷◌, ◌++◌, ◌≡◌, ◌&&◌, ◌||◌, refl
+from Rattle.version.types use Op, Sign, Relation
+from Rattle.version.types.Op use Any, Lt, Le, Eq, Ge, Gt, Invalid
+from Rattle.version.types.Sign use Less, Equal, Greater
+
+-- alpm-comparison(7). Rows are relations, columns are candidate orders.
+abbrev pub accepts : Op → Option Sign → Bool
+accepts Any _ = true
+accepts Invalid _ = false
+accepts _ None = false
+accepts Lt (Some Less) = true
+accepts Le (Some Greater) = false
+accepts Le _ = true
+accepts Eq (Some Equal) = true
+accepts Ge (Some Less) = false
+accepts Ge _ = true
+accepts Gt (Some Greater) = true
+accepts _ _ = false
+
+abbrev pub digit : ℕ → Bool
+digit b = leb 48 b && leb b 57
+abbrev pub alpha : ℕ → Bool
+alpha b = (leb 65 b && leb b 90) || (leb 97 b && leb b 122)
+
+abbrev pub letter : List ℕ → ℕ → Bool
+letter prefix b = digit b || alpha b || eqb b 95 || eqb b 43 || eqb b 64
+  || (ltb 0 (length prefix) && (eqb b 46 || eqb b 45 || eqb b 58))
+
+abbrev pub combine : Op → Op
+combine Lt = Le
+combine Gt = Ge
+combine _ = Invalid
+
+abbrev pub more : Relation → ℕ → Relation
+more r b =
+  cond (eqb b 61 && eqb (length r.version) 0) (record r { op = combine r.op })
+  (cond (ltb b 33 || ltb 126 b || eqb b 47 || eqb b 60 || eqb b 62 || eqb b 61)
+    (record r { op = Invalid }) (record r { version = r.version ++ [ b ] }))
+
+abbrev pub bare : Op → Bool
+bare Any = true
+bare _ = false
+
+abbrev pub extend : Relation → ℕ → Relation
+extend r b = cond (bare r.op)
+  (cond (eqb b 60) (record r { op = Lt })
+  (cond (eqb b 62) (record r { op = Gt })
+  (cond (eqb b 61) (record r { op = Eq })
+  (cond (letter r.name b) (record r { name = r.name ++ [ b ] }) (record r { op = Invalid })))))
+  (more r b)
+
+abbrev pub scan : Relation → List ℕ → Relation
+scan r [] = r
+scan r (b ∷ bs) = scan (extend r b) bs
+abbrev pub initial : Relation
+initial = record { name = []; op = Any; version = [] }
+abbrev pub invalid : Op → Bool
+invalid Invalid = true
+invalid _ = false
+abbrev pub relation : List ℕ → Option Relation
+relation bs = let r = scan initial bs in
+  cond (eqb (length r.name) 0 || invalid r.op || (not (bare r.op) && eqb (length r.version) 0))
+    None (Some r)
+
+inclusive : relation [ 97, 62, 61, 50 ] ≡ Some (record { name = [ 97 ]; op = Ge; version = [ 50 ] })
+inclusive = refl
+missing : relation [ 97, 62, 61 ] ≡ None
+missing = refl

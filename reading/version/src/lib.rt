@@ -1,0 +1,85 @@
+//! ALPM package relations. Use a comparison result for one pair, never as a sorting key.
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy)]
+pub enum Sign { Less, Equal, Greater }
+
+#[derive(Clone, Copy)]
+pub enum Op { Any, Lt, Le, Eq, Ge, Gt, Invalid }
+
+/// A bare provision has no version and cannot meet a version bound.
+pub fn accepts(op: Op, found: Option<Sign>) -> bool
+    ensures { result ≡ specs.accepts op found }
+{
+    match op {
+        Op::Any => true,
+        Op::Invalid => false,
+        _ => match found {
+            None => false,
+            Some(Sign::Less) => matches!(op, Op::Lt | Op::Le),
+            Some(Sign::Equal) => matches!(op, Op::Le | Op::Eq | Op::Ge),
+            Some(Sign::Greater) => matches!(op, Op::Gt | Op::Ge),
+        },
+    }
+}
+
+fn digit(b: u8) -> bool
+    ensures { result ≡ specs.digit b }
+{
+    b >= b'0' && b <= b'9'
+}
+
+fn alpha(b: u8) -> bool
+    ensures { result ≡ specs.alpha b }
+{
+    (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z')
+}
+
+#[derive(Drop)]
+pub struct Relation {
+    pub name: Vec<u8>,
+    pub op: Op,
+    pub version: Vec<u8>,
+}
+
+fn extend(mut r: Relation, b: u8) -> Relation
+    ensures { result ≡ specs.extend r b }
+{
+    if matches!(r.op, Op::Any) {
+        if b == b'<' { r.op = Op::Lt; }
+        else if b == b'>' { r.op = Op::Gt; }
+        else if b == b'=' { r.op = Op::Eq; }
+        else if digit(b) || alpha(b) || b == b'_' || b == b'+' || b == b'@'
+            || (!r.name.is_empty() && (b == b'.' || b == b'-' || b == b':')) {
+            r.name.push(b);
+        } else { r.op = Op::Invalid; }
+    } else if b == b'=' && r.version.is_empty() {
+        r.op = match r.op {
+            Op::Lt => Op::Le,
+            Op::Gt => Op::Ge,
+            _ => Op::Invalid,
+        };
+    } else if b < 33 || b > 126 || b == b'/' || b == b'<' || b == b'>' || b == b'=' {
+        r.op = Op::Invalid;
+    } else {
+        r.version.push(b);
+    }
+    r
+}
+
+/// Split a dependency or provision. A soname namespace is part of the name.
+/// The comparison value is opaque here. Strip optional descriptions first.
+pub fn relation(bytes: &[u8]) -> Option<Relation>
+    ensures { result ≡ specs.relation bytes.now }
+{
+    let mut r = Relation { name: Vec::new(), op: Op::Any, version: Vec::new() };
+    for &b in bytes {
+        r = extend(r, b);
+    }
+    if r.name.is_empty() || matches!(r.op, Op::Invalid)
+        || (!matches!(r.op, Op::Any) && r.version.is_empty()) {
+        return None;
+    }
+    Some(r)
+}

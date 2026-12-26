@@ -1,0 +1,5 @@
+/.cache/
+/bazel-*
+/MODULE.bazel.lock
+/rp/kernel
+__pycache__/

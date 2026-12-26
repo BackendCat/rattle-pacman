@@ -1,0 +1,22 @@
+//! Owned ALPM fields in their original order. Borrow as slices.
+//! Empty scalar = unavailable. The version includes epoch and release when given.
+//! Size is decimal installed bytes. SHA-256 covers the package archive.
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Drop)]
+pub struct Record {
+    pub name: Vec<u8>,
+    pub version: Vec<u8>,
+    pub arch: Vec<u8>,
+    pub provides: Vec<Vec<u8>>,
+    pub depends: Vec<Vec<u8>>,
+    pub optdepends: Vec<Vec<u8>>,
+    pub conflicts: Vec<Vec<u8>>,
+    pub replaces: Vec<Vec<u8>>,
+    pub groups: Vec<Vec<u8>>,
+    pub backup: Vec<Vec<u8>>,
+    pub size: Vec<u8>,
+    pub sha256: Vec<u8>,
+    pub filename: Vec<u8>,
+}
