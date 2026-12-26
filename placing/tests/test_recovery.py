@@ -166,6 +166,15 @@ class Recovery(unittest.TestCase):
         apply(self.root, [], remove=["sample"])
         self.assertFalse((self.root / ITEM).exists())
 
+    def test_shared_mode(self):
+        first = archive(self.base / "first", [("shared/", None)])
+        second = archive(self.base / "second", [("shared/", None)], name="other", directory_mode=0o751)
+        result = apply(self.root, [first, second])
+        self.assertTrue(any("first package's mode 0755" in m and "0751" in m for m in result.messages))
+        result = apply(self.root, [second])
+        self.assertTrue(any("existing mode 0755" in m and "0751" in m for m in result.messages))
+        self.assertEqual(0o755, (self.root / "shared").stat().st_mode & 0o7777)
+
     def test_read_only_parent(self):
         if not os.geteuid():
             self.skipTest("Needs unprivileged permissions")

@@ -164,15 +164,27 @@ def prepare(root, archives, remove, dependencies, hold, skip, *, now=None):
     needed = {x for x in dirs if x not in skip}
     needed.update(p for x in needed | plan.put.keys() for p in parents(x))
     retired_dirs = old_dirs - kept_dirs
+    existing_modes = {}
     for path in needed | old_dirs:
         st = root.stat(path)
         require(not st or stat.S_ISDIR(st.st_mode), f"Directory conflict at {path!r}")
+        if st and path in dirs:
+            existing_modes[path] = stat.S_IMODE(st.st_mode)
         if not st and path in needed:
             entry = dirs.get(path, Entry("dir", mode=0o755, ns=now))
             require(entry.mode & 0o500 == 0o500, f"Inaccessible directory at {path!r}")
             plan.dirs[path] = entry
         if st and path in retired_dirs and path not in needed and path not in parents(DB):
             plan.prune.add(path)
+    for name, pkg in incoming.items():
+        for path, entry in pkg.files.items():
+            if entry.kind != "dir" or path in skip:
+                continue
+            mode = existing_modes.get(path, dirs[path].mode)
+            if mode != entry.mode:
+                source = "existing" if path in existing_modes else "first package's"
+                plan.messages.add(f"Directory {path!r} keeps the {source} mode {mode:04o}. "
+                                  f"{name} requested {entry.mode:04o}.")
     for path, entry in plan.put.items():
         if entry.kind == "hard":
             target = plan.put.get(entry.target)

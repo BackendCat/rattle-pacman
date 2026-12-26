@@ -30,6 +30,7 @@ class Calls:
         self.failure = failure
         self.events = []
         self.attempts = []
+        self.partial = False
 
     def __getattr__(self, name):
         operation = getattr(os, name)
@@ -42,6 +43,13 @@ class Calls:
             self.attempts.append(name)
             if self.failure == "full" and len(self.attempts) == self.stop:
                 raise OSError(errno.ENOSPC, "Simulated full filesystem")
+            if self.failure == "partial" and name == "write":
+                if self.partial:
+                    raise OSError(errno.ENOSPC, "Full during partial write")
+                if self.attempts.count("write") == self.stop:
+                    assert len(args[1]) > 1
+                    self.partial = True
+                    args = (args[0], args[1][:1])
             if self.failure == "short" and name == "write":
                 args = (args[0], args[1][:17])
             value = operation(*args, **kwargs)
@@ -120,7 +128,7 @@ def cut(root, action, index, failure):
             with intercept(Calls(index, failure)):
                 action(root)
         except OSError as exc:
-            if failure == "full" and exc.errno == errno.ENOSPC:
+            if failure in ("full", "partial") and exc.errno == errno.ENOSPC:
                 os._exit(73)
             traceback.print_exc()
             os._exit(99)
@@ -220,6 +228,17 @@ def check(base, name, failures):
             assert action(root) == result
         assert_tree(root, expected)
     print(name, "restarts", sum(states.values()), dict(states), flush=True)
+    writes = calls.events.count("write")
+    for i in range(1, writes + 1):
+        with tempfile.TemporaryDirectory(dir=base) as temp:
+            root = Path(temp) / "root"
+            shutil.copytree(initial, root)
+            cut(root, action, i, "partial")
+            assert recover(root) is None
+            assert_tree(root, original)
+            assert action(root) == result
+            assert_tree(root, expected)
+    print(name, "full after one byte", writes, flush=True)
     at = calls.events.index("rename") + 1
     repeat(base, name, action, at - 1, expected, result)
     repeat(base, name, action, at, expected, result)
