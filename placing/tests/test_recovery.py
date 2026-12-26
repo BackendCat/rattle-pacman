@@ -158,6 +158,16 @@ class Recovery(unittest.TestCase):
         file.unlink()
         self.deny(apply, self.pkgs)  # still owned in the database
 
+    def test_version(self):
+        for version in ("3@beta-1", "3!beta-1", "0:2+git~2-1.2", "%rc-1"):
+            pkg = archive(self.base / "sample", [], version=version)
+            apply(self.root, [pkg])
+            self.assertTrue((self.root / "var/lib/pacman/local" / ("sample-" + version)).is_dir())
+        for version in ("a:b-1", "3-rc-1", "3=5-1", "3<beta-1", "3>rc-1", "3/rc-1",
+                        "3 rc-1", "3-1.2.3"):
+            pkg = archive(self.base / "sample", [], version=version)
+            self.deny(apply, [pkg])
+
     def test_missing_backup(self):
         pkg = archive(self.base / "backup", [("s", "default")], extra="backup = s\nbackup = absent\n")
         apply(self.root, [pkg], no_extract=["s"])
@@ -165,6 +175,51 @@ class Recovery(unittest.TestCase):
         self.assertIn("s\t(null)\nabsent\t(null)\n", text)
         apply(self.root, [], remove=["sample"])
         self.assertFalse((self.root / ITEM).exists())
+
+    def test_shared_mode(self):
+        first = archive(self.base / "first", [("shared/", None)])
+        second = archive(self.base / "second", [("shared/", None)], name="other", directory_mode=0o751)
+        result = apply(self.root, [first, second])
+        self.assertTrue(any("first package's mode 0755" in m and "0751" in m for m in result.messages))
+        result = apply(self.root, [second])
+        self.assertTrue(any("existing mode 0755" in m and "0751" in m for m in result.messages))
+        self.assertEqual(0o755, (self.root / "shared").stat().st_mode & 0o7777)
+
+    def test_hard_link_chain(self):
+        for order in (1, -1):
+            self.root = self.base / str(order)
+            self.root.mkdir()
+            entries = [("one", "payload"), ("two", (HARD, "one")), ("three", (HARD, "two"))]
+            pkg = archive(self.base / "chain", entries[::order])
+            result = apply(self.root, [pkg], require_empty=True)
+            self.assertEqual(result, recover_empty(self.root, [pkg], check_complete=True))
+            origin = self.root / "one"
+            self.assertEqual("payload", origin.read_text())
+            self.assertTrue(all(origin.samefile(self.root / link) for link in ("two", "three")))
+            apply(self.root, [], remove=["sample"])
+            self.assertFalse(origin.exists())
+        cycle = [("a", (HARD, "b")), ("b", (HARD, "a"))]
+        self.deny(apply, [archive(self.base / "cycle", cycle)])
+
+    def test_bad_backup_or_directory(self):
+        self.deny(apply, [archive(self.base / "duplicate", [("p", "data")],
+                                  extra="backup = p\nbackup = p\n")])
+        for mode in (0o111, 0o400):
+            self.deny(apply, [archive(self.base / "badmode", [("opt/", None)], directory_mode=mode)])
+
+    def test_unreadable_file(self):
+        pkg = archive(self.base / "exec", [("runner", "payload")], file_mode=0o111)
+        if os.geteuid():
+            with untouched(self.base), self.assertRaisesRegex(Refusal, "runner.*0111"):
+                apply(self.root, [pkg], require_empty=True)
+            # Exclusive offline callers can still recover a trusted journal.
+            self.pkgs = [pkg]
+            self.commit()
+            self.assertIsNotNone(recover(self.root))
+        else:
+            result = apply(self.root, [pkg], require_empty=True)
+            self.assertEqual(result, recover_empty(self.root, [pkg], check_complete=True))
+        self.assertEqual(0o111, (self.root / "runner").stat().st_mode & 0o7777)
 
     def test_read_only_parent(self):
         if not os.geteuid():

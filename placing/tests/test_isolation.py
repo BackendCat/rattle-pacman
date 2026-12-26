@@ -82,7 +82,8 @@ def untouched(base):
         os.close(fd)
 
 
-def archive(path, entries, *, name="sample", version="1-1", extra=""):
+def archive(path, entries, *, name="sample", version="1-1", extra="", directory_mode=0o755,
+            file_mode=0o644):
     # Always choose the file name ourselves. Only the metadata is hostile.
     info = (f"pkgname = {name}\npkgbase = sample\npkgver = {version}\n"
             "pkgdesc = sample\nurl = https://example.org\nbuilddate = 1700000000\n"
@@ -96,8 +97,8 @@ def archive(path, entries, *, name="sample", version="1-1", extra=""):
         escape = "".join(chr(c) if 33 <= c <= 126 and c not in (35, 92)
                          else f"\\{c:03o}" for c in key.rstrip("/").encode())
         if value is None:
-            t.type, t.mode = tarfile.DIRTYPE, 0o755
-            fields = "type=dir mode=755"
+            t.type, t.mode = tarfile.DIRTYPE, directory_mode
+            fields = f"type=dir mode={directory_mode:o}"
         elif isinstance(value, tuple):
             t.type, t.linkname = value
             t.mode = 0o777
@@ -108,7 +109,9 @@ def archive(path, entries, *, name="sample", version="1-1", extra=""):
                 value = "new"
             data = value.encode()
             t.size = len(data)
-            fields = f"size={t.size} sha256digest={sha256(data).hexdigest()}"
+            if not key.startswith("."):
+                t.mode = file_mode
+            fields = f"mode={t.mode:o} size={t.size} sha256digest={sha256(data).hexdigest()}"
         lines.append(f"./{escape} {fields}")
         members.append((t, data))
     mtree = gzip.compress(("\n".join(lines) + "\n").encode(), mtime=0)
@@ -139,7 +142,7 @@ class Isolation(unittest.TestCase):
         cls.placer = placing
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"])
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).absolute()
         self.root = self.base / "root"

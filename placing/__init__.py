@@ -1,6 +1,7 @@
 """Offline placement for callers that have already verified signatures."""
 import hashlib
 import json
+import os
 
 from .common import LOG, STAGE, Refusal, Result, payload, require
 from .journal import publish, result, resume
@@ -46,5 +47,12 @@ def apply(root, archives, *, remove=(), dependencies=(), no_upgrade=(), no_extra
         if previous is not None:
             return previous
         plan = prepare(tree, archives, *options)
+        # Rechecking an empty install after a lost return value requires
+        # reading every file even after its final permissions are in force.
+        if require_empty and os.geteuid():
+            for path, entry in plan.put.items():
+                require(entry.kind != "file" or entry.mode & 0o400,
+                        f"Cannot recheck {path!r} after setting mode {entry.mode:04o}. "
+                        "Use a suitable namespace or keep one fakeroot session for all retries.")
         publish(tree, plan, request)
         return resume(tree, request)
