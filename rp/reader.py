@@ -227,36 +227,16 @@ def mtree(raw: bytes) -> dict[str, Default]:
             raise ValueError("invalid mtree token")
         return words_by_token.get(word, word)
 
-    common, found = {}, {}
-    for raw_line in BytesIO(text):
-        line = raw_line.decode().removesuffix("\n")
-        if not line or line.startswith("#"):
-            continue
-        name, *parts = re.split(r"[ \t]+", line)
-        if name == "/unset":
-            for key in parts:
-                if key == "all":
-                    common.clear()
-                else:
-                    common.pop(key, None)
-            continue
-        attrs = {}
-        for part in parts:
-            key, sep, value = part.partition("=")
-            if not sep or not key or key in attrs:
-                raise ValueError("invalid mtree attribute")
-            attrs[key] = value
-        if name == "/set":
-            common.update(attrs)
-            if len(common) > 64:
-                raise ValueError("too many mtree defaults")
-            continue
-        if not name.startswith("./"):
-            raise ValueError("expected relative mtree entry")
-        path = plain(name[2:])
+    response, = batch(b"M", [text])
+    if not response.startswith(b"+"):
+        raise ValueError("invalid or oversized mtree record")
+    found = {}
+    for raw_line in BytesIO(response[1:]):
+        name, *parts = raw_line.decode().removesuffix("\n").split("\t")
+        path = plain(name)
         if path in found or not path or "\n" in path:
             raise ValueError(f"invalid or duplicate mtree path {path!r}")
-        words = common | attrs
+        words = dict(part.split("=", 1) for part in parts)
         kind = words.get("type")
         if kind not in ("dir", "file", "link") or (kind == "link") != ("link" in words):
             raise ValueError(f"invalid mtree type for {path!r}")

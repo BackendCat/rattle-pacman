@@ -75,7 +75,7 @@ class Reading(unittest.TestCase):
 
     def test_bad_stream(self):
         raw = archive(self.path, [(".PKGINFO", INFO)]).read_bytes()
-        for i, data in enumerate((raw[:530], raw[:-1], raw + b"extra", gzip.compress(raw)[:-4],
+        for i, data in enumerate((raw[:530], raw[:-1], raw + b"extra", raw + b"x" * 512, gzip.compress(raw)[:-4],
                                   raw[:3] + b"x" + raw[4:])):
             self.path.write_bytes(data)
             with self.subTest(case=i), self.assertRaises(ValueError):
@@ -90,6 +90,18 @@ class Reading(unittest.TestCase):
         for suffix in (b"./a\\400", b"./a\\02", b"./a\\000", b"./a\\040b", b"./..\\057b"):
             with self.subTest(suffix=suffix), self.assertRaises(ValueError):
                 reader.mtree(gzip.compress(raw + suffix + b" size=0\n"))
+
+    def test_mtree_inheritance(self):
+        data = (b"#mtree\n/set mode=644 type=file\n/set uid=1\n"
+                b"./first\tmode=600\n./second size=3\n/unset all\n"
+                b"./third type=link link=a=b\n")
+        tree = reader.mtree(gzip.compress(data))
+        self.assertEqual(tree["first"].attributes, {"uid": "1", "mode": "600", "type": "file"})
+        self.assertEqual(tree["second"].attributes["mode"], "644")
+        self.assertEqual(tree["third"].attributes, {"type": "link", "link": "a=b"})
+        for line in (b"./fourth type=file type=dir", b"/unset x=y", b"/set size", b"./f =f"):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                reader.mtree(gzip.compress(data + line))
 
     def test_sync_files(self):
         entry = ("demo-1:2-3/desc", DESC)

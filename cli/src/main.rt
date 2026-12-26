@@ -5,6 +5,43 @@
 use std::io::{BufWriter, Read, Write};
 use version::{Op, Sign};
 
+// Keep octal escapes intact until after framing. An encoded tab can occur in a target.
+fn manifest(data: &[u8]) -> Option<Vec<u8>> {
+    let mut output = vec![b'+'];
+    let mut defaults = Vec::new();
+    for line in data.strip_prefix(b"#mtree\n")?.split(|&b| b == 10) {
+        if line.is_empty() || line.starts_with(b"#") { continue; }
+        if line.len() > 65536 { return None; }
+        let words = mtree::words(line);
+        let (name, rest) = words.split_first()?;
+        let unset = name == b"/unset";
+        if rest.len() > 256 { return None; }
+        let mut attrs = Vec::new();
+        for word in rest {
+            attrs.push(mtree::attribute(word, unset)?);
+        }
+        let mut keys = std::collections::HashSet::new();
+        if attrs.iter().any(|a| !keys.insert(&a.key)) { return None; }
+        let effective = mtree::effective(&defaults, &attrs, unset);
+        if unset || name == b"/set" {
+            if effective.len() > 64 { return None; }
+            defaults = effective;
+            continue;
+        }
+        let path = name.strip_prefix(b"./")?;
+        output.extend_from_slice(path);
+        for attr in effective {
+            output.push(9);
+            output.extend_from_slice(&attr.key);
+            output.push(b'=');
+            output.extend_from_slice(&attr.value);
+        }
+        output.push(10);
+        if output.len() > 128 << 20 { return None; }
+    }
+    Some(output)
+}
+
 fn lists(data: &[u8]) -> Option<Vec<u8>> {
     let rows = metadata::document(data, true)?;
     let mut output = vec![b'+'];
@@ -72,6 +109,10 @@ fn main() {
                     }
                     _ => out.write_all(b"!").unwrap(),
                 }
+            }
+            b'M' => {
+                let parsed = manifest(data);
+                out.write_all(parsed.as_deref().unwrap_or(b"!")).unwrap();
             }
             b'L' => {
                 let parsed = lists(data);
