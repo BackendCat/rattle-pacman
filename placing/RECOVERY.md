@@ -55,7 +55,8 @@ the original signed archives.
 
 This argument assumes atomic rename on the same mount, stable inode numbers,
 a filesystem honoring file and directory fsync and crash-atomic namespace
-operations, and no media corruption. A process kill tests visibility. It
+operations, including persistence of staged symlink metadata on directory
+sync, and no media corruption. A process kill tests visibility. It
 does not test the storage controller. This is roll-forward recovery. A
 reader during replay can see a mixture of versions.
 
@@ -188,6 +189,7 @@ With a private TMPDIR and a built decision executable, run each script with
 | test_recovery.py | Request matching, independent revalidation, damaged journals and subsets of surviving renames. |
 | outcomes.py | Disk contents for the 8,076 cases from rarch. |
 | cuts.py | SIGKILL after each successful raw mutating call or sync, ENOSPC before each attempt, short writes, interrupted replay and cleanup. |
+| barriers.py | Sync order on install, upgrade and removal, plus all 32 surviving subsets of four backup renames and a deletion. |
 | trees.py REF1 REF2 CANDIDATE | Compare three trusted absolute test roots in a single permission context. |
 
 For a real comparison, make two independent pacman installations of the
