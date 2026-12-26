@@ -2,6 +2,7 @@
 import argparse
 import os
 import re
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit, unquote, quote
 
@@ -111,6 +112,23 @@ def _installed(root):
         os.close(fd)
 
 
+def _information(repos, targets):
+    if not targets:
+        return solving.info(repos), 0
+    rows, errors = [], 0
+    for target in targets:
+        prefix, _, _ = target.rpartition("/")
+        if prefix and prefix not in repos:
+            print(f"error: repository '{prefix}' does not exist", file=sys.stderr)
+            errors += 1
+        try:
+            rows.extend(solving.info(repos, [target]))
+        except solving.Refusal:
+            print(f"error: package '{target}' was not found", file=sys.stderr)
+            errors += 1
+    return rows, errors
+
+
 def main(argv, *, install=False):
     args = _arguments(argv, install)
     repos = _repositories(args.repo)
@@ -120,12 +138,12 @@ def main(argv, *, install=False):
         return install_empty(plan, args.destination, args.packages, args.keyring, resume=args.resume)
     installed = _installed(args.root)
     if args.info:
-        rows = solving.info(repos, args.targets)
+        rows, errors = _information(repos, args.targets)
         expressions = {query._dependency(v) for _, p in rows for v in p.fields.get("OPTDEPENDS", ())}
         matches = query._matches(installed, expressions)
         for repo, p in rows:
             query._info(p, matches, repo=repo)
-        return int(not rows)
+        return errors
     if args.search:
         rows = solving.search(repos, args.targets)
         for repo, p in rows:

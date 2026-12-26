@@ -150,16 +150,37 @@ def info(repos, targets=()):
     return result
 
 
+_CLASSES = {
+    'alnum': 'a-z0-9', 'alpha': 'a-z', 'blank': r' \t', 'cntrl': r'\x00-\x1f\x7f',
+    'digit': '0-9', 'graph': '!-~', 'lower': 'a-z', 'print': ' -~',
+    'punct': r'!-/:-@\x5b-\x60{-~', 'space': r'\s', 'upper': 'a-z', 'xdigit': '0-9a-f',
+}
+
+
+def _pattern(term):
+    # Translate standalone bracket classes such as [[:digit:]] in the C locale.
+    def bracket(match):
+        chars = _CLASSES.get(match[2])
+        if chars is None:
+            raise Refusal(f"unknown character class: {match[2]}")
+        return "[" + match[1] + chars + "]"
+
+    expr = re.sub(r"\[(\^?)\[:([a-z]+):\]\]", bracket, term)
+    if '[[:' in expr or '[^[:' in expr:
+        raise Refusal("use a standalone character class")
+    return re.compile(expr, re.I | re.ASCII)
+
+
 def search(repos, terms=()):
     """Case-insensitive regular expressions. All terms must match."""
     try:
-        patterns = [re.compile(t, re.I) for t in terms]
-    except re.error as exc:
+        patterns = [(t, _pattern(t)) for t in terms]
+    except (re.error, OverflowError, RecursionError) as exc:
         raise Refusal(f"invalid search expression: {exc}") from exc
     result = []
     for repo, p in info(repos):
         values = [p.name, *p.fields.get("DESC", ()), *(v.partition("=")[0] for v in p.fields.get("PROVIDES", ())),
                   *p.fields.get("GROUPS", ())]
-        if all(any(pat.search(v) for v in values) for pat in patterns):
+        if all(t in p.name or any(pat.search(v) for v in values) for t, pat in patterns):
             result.append((repo, p))
     return result

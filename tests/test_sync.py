@@ -1,15 +1,39 @@
 """Formatting at the boundary between package records and print mode."""
 from pathlib import Path
 import sys
+from contextlib import redirect_stderr
+from io import StringIO
+import warnings
 from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rp.reader import Package
-from rp.sync import _render, filename
+from rp.sync import _information, _render, filename
+from solving import Refusal, search
 
 
 class Sync(unittest.TestCase):
+    def test_keep_successes(self):
+        p = Package("pen", "1-1", ())
+        with redirect_stderr(StringIO()) as errors:
+            self.assertEqual(_information({"extra": {"pen": p}}, ["gone", "pen", "unknown/x"]),
+                             ([("extra", p)], 3))
+        self.assertEqual(errors.getvalue(), "error: package 'gone' was not found\n"
+                         "error: repository 'unknown' does not exist\n"
+                         "error: package 'unknown/x' was not found\n")
+
+    def test_search(self):
+        p = Package("note+@_7", "1-1", ())
+        repos = {"extra": {p.name: p}}
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for term in (p.name, "e+@", "[[:digit:]]", "[[:punct:]]", "^NOTE", "[^[:digit:]]"):
+                self.assertEqual(search(repos, [term]), [("extra", p)])
+            self.assertEqual(search(repos, ["^[[:digit:]]"]), [])
+            with self.assertRaises(Refusal):
+                search(repos, ["[[:unknown:]]"])
+
     def test_format(self):
         name = "note+@_7-3!beta-1-any.pkg.tar.zst"
         p = Package("note+@_7", "3!beta-1", (), fields={

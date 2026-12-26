@@ -57,8 +57,11 @@ has been consumed. The returned objects refer to the original records.
 - `Refusal` reports a failed condition. A transport or process failure raises
   `ValueError`. No partial plan is returned.
 - `info(repos, targets)` selects exact names. `search(repos, terms)` requires
-  each case-insensitive Python regular expression to match a name, description,
-  group or provided name. Both return repository and package pairs.
+  each term to match as a literal substring of the package name or as a
+  case-insensitive Python regular expression in a name, description, group
+  or provided name. Matching uses ASCII rules. Standalone character classes
+  such as `[[:digit:]]` work. Mixed classes and full POSIX syntax are outside
+  this subset. Both functions return repository and package pairs.
 
 ## Guarantees
 
