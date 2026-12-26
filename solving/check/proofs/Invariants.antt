@@ -1,0 +1,52 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.check.specs as s
+from Rattle.check.crate.given use contains-given, overlap-given, uses-given, edge-given, walk-given,
+  ordered-given, closed-given, justified-given, removals-given, identifiers-given, review-given
+from RattleGenerated.Prelude use ◌≡◌, [], ◌++◌
+
+abbrev pub contains {𝓁} : contains-given {𝓁, _}
+contains = record {
+  loop-item = λ n. s.member n.item-iterator n.id ≡ s.member n.ids.now n.id;
+}
+abbrev pub overlap {𝓁} : overlap-given {𝓁, _}
+overlap = record {
+  loop-key = λ n. s.overlap n.key-iterator n.right.now ≡ s.overlap n.left.now n.right.now;
+}
+abbrev pub uses {𝓁} : uses-given {𝓁, _}
+uses = record {
+  loop-need = λ n. s.uses n.need-iterator n.id ≡ s.uses n.needs.now n.id;
+}
+abbrev pub edge {𝓁} : edge-given {𝓁, _}
+edge = record {
+  loop-node = λ n. s.edge n.node-iterator n.from n.to ≡ s.edge n.nodes.now n.from n.to;
+}
+abbrev pub walk {𝓁} : walk-given {𝓁, _}
+walk = record {
+  loop-next = λ n. s.walk n.nodes.now n.here n.next-iterator n.user ≡ s.walk n.nodes.now n.start n.tail.now n.user;
+}
+abbrev pub ordered {𝓁} : ordered-given {𝓁, _}
+ordered = record {
+  loop-need = λ n. s.ordered n.nodes.now n.need-iterator n.earlier.now n.user ≡ s.ordered n.nodes.now n.needs.now n.earlier.now n.user;
+}
+abbrev pub closed {𝓁} : closed-given {𝓁, _}
+closed = record {
+  loop-need = λ n. s.closed n.need-iterator n.ids.now ≡ s.closed n.needs.now n.ids.now;
+}
+abbrev pub justified {𝓁} : justified-given {𝓁, _}
+justified = record {
+  loop-node = λ n. s.justified n.node-iterator n.id ≡ s.justified n.nodes.now n.id;
+}
+abbrev pub removals {𝓁} : removals-given {𝓁, _}
+removals = record {
+  loop-old = λ n. s.removals n.nodes.now n.old-iterator ≡ s.removals n.nodes.now n.removed.now;
+}
+abbrev pub identifiers {𝓁} : identifiers-given {𝓁, _}
+identifiers = record {
+  loop-node = λ n. n.out ++ s.ids n.node-iterator ≡ s.ids n.nodes.now;
+}
+abbrev pub review {𝓁} : review-given {𝓁, _}
+review = record {
+  loop-node = λ n. s.review n.nodes.now n.ids.now n.earlier n.node-iterator ≡ s.review n.nodes.now n.ids.now [] n.nodes.now;
+}

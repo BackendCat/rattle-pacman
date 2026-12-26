@@ -1,0 +1,149 @@
+"""Read-only sync queries and package plans on decoded packages."""
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import subprocess
+
+
+class Refusal(ValueError):
+    """A request or an input cannot be used for this plan."""
+
+
+@dataclass(frozen=True)
+class Plan:
+    install: tuple
+    remove: tuple
+    repositories: tuple[str, ...]
+    cycles: tuple[tuple[str, ...], ...]
+    dependencies: tuple[str, ...]
+
+
+def _word(value):
+    if not isinstance(value, str) or not value or not value.isascii() or any(
+            not 33 <= ord(c) <= 126 for c in value):
+        raise Refusal("expected a nonempty ASCII name, version or expression")
+    return value
+
+
+def _words(values):
+    if isinstance(values, (str, bytes)):
+        raise Refusal("expected a sequence of separate names or expressions")
+    return " ".join(map(_word, values))
+
+
+def _rows(packages):
+    for name in sorted(packages):
+        p = packages[name]
+        if name != p.name or not re.fullmatch(r"[a-zA-Z0-9_@+][a-zA-Z0-9_@+.\-]*", name):
+            raise Refusal(f"invalid package key {name!r}")
+        yield p
+
+
+_FIELDS = (("PROVIDES", "provides"), ("DEPENDS", "depend"), ("CONFLICTS", "conflict"),
+           ("REPLACES", "replaces"), ("GROUPS", "group"))
+
+
+def _row(repo, p):
+    fields = [_words(p.fields.get(key, p.fields.get(alt, ()))) for key, alt in _FIELDS]
+    return "\t".join(["S" if repo else "L", repo, _word(p.name), _word(p.version), *fields])
+
+
+def _ids(field, n):
+    ids = tuple(int(v) for v in field.split())
+    if any(i < 0 or i >= n for i in ids) or len(set(ids)) != len(ids):
+        raise ValueError("invalid package references in planner reply")
+    return ids
+
+
+def _read(line, sync, local):
+    if line.startswith("NO\t"):
+        return Refusal(line[3:])
+    status, added, removed, cycles, roots = line.split("\t")
+    if status != "OK":
+        raise ValueError("malformed planner reply")
+    n = len(sync)
+    incoming = _ids(added, n)
+    outgoing = _ids(removed, n + len(local))
+    explicit = set(_ids(roots, n))
+    paths = tuple(_ids(path, n) for path in cycles.split(",")) if cycles else ()
+    if (any(k < n for k in outgoing) or not explicit.issubset(incoming)
+            or any(not path or not set(path).issubset(incoming) for path in paths)):
+        raise ValueError("inconsistent planner reply")
+    return Plan(tuple(sync[k][1] for k in incoming), tuple(local[k-n] for k in outgoing),
+                tuple(sync[k][0] for k in incoming),
+                tuple(tuple(sync[k][1].name for k in path) for path in paths),
+                tuple(sync[k][1].name for k in incoming if k not in explicit))
+
+
+def _batch(repos, requests):
+    sync = [(_word(repo), p) for repo, rows in repos.items() for p in _rows(rows)]
+    lines = [_row(repo, p) for repo, p in sync]
+    lines.append(".")
+    states = []
+    for installed, options in requests:
+        local = list(_rows(installed))
+        states.append(local)
+        lines.extend(_row("", p) for p in local)
+        flags = "".join(v for k, v in (("upgrade", "u"), ("needed", "n"),
+                                        ("strict_providers", "s")) if options.get(k))
+        lines.append("\t".join(["Q", flags, _words(options.get("ignore", ())),
+                               _words(options.get("ignore_groups", ())),
+                               _words(options.get("targets", ()))]))
+    planner = Path(os.environ.get("RP_PLANNER", Path(__file__).resolve().with_name("planner")))
+    if not planner.is_absolute():
+        raise ValueError("RP_PLANNER must be an absolute path")
+    try:
+        proc = subprocess.run([planner], input=("\n".join(lines) + "\n").encode("ascii"),
+                              stdout=subprocess.PIPE, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"cannot run the package planner: {exc}") from exc
+    replies = proc.stdout.decode("ascii").splitlines()
+    if proc.returncode:
+        raise ValueError("the package planner failed")
+    if len(replies) == 1 and replies[0].startswith("INVALID\t"):
+        raise Refusal(replies[0][8:])
+    if len(replies) != len(states):
+        raise ValueError("incomplete response from the package planner")
+    return [_read(reply, sync, local) for reply, local in zip(replies, states)]
+
+
+def solve(repos, installed, targets=(), *, upgrade=False, ignore=(), ignore_groups=(),
+          needed=False, strict_providers=False):
+    """Return a checked plan, or raise Refusal. Explicit targets override ignore."""
+    request = dict(targets=targets, upgrade=upgrade, ignore=ignore, ignore_groups=ignore_groups,
+                   needed=needed, strict_providers=strict_providers)
+    result, = _batch(repos, [(installed, request)])
+    if isinstance(result, Refusal):
+        raise result
+    return result
+
+
+def info(repos, targets=()):
+    """Look up repository records by exact name, optionally qualified by repo/."""
+    if not targets:
+        return [(repo, p) for repo, rows in repos.items() for p in _rows(rows)]
+    result = []
+    for target in targets:
+        prefix, _, name = target.rpartition("/")
+        matches = [(repo, rows[name]) for repo, rows in repos.items()
+                   if (not prefix or prefix == repo) and name in rows]
+        if not matches:
+            raise Refusal(f"target not found: {target}")
+        result.extend(matches)
+    return result
+
+
+def search(repos, terms=()):
+    """Case-insensitive regular expressions. All terms must match."""
+    try:
+        patterns = [re.compile(t, re.I) for t in terms]
+    except re.error as exc:
+        raise Refusal(f"invalid search expression: {exc}") from exc
+    result = []
+    for repo, p in info(repos):
+        values = [p.name, *p.fields.get("DESC", ()), *(v.partition("=")[0] for v in p.fields.get("PROVIDES", ())),
+                  *p.fields.get("GROUPS", ())]
+        if all(any(pat.search(v) for v in values) for pat in patterns):
+            result.append((repo, p))
+    return result

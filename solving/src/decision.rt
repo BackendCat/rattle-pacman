@@ -1,0 +1,384 @@
+//! Read-only sync decisions. IDs are stable positions in a single catalogue.
+//! Old records follow all repository records, even for same-name upgrades.
+use std::collections::{HashMap, HashSet};
+use check::{Need, Node};
+use record::Record;
+use version::{Op, Relation, Sign, compare, relation, satisfies};
+
+type Names = HashMap<Vec<u8>, Vec<usize>>;
+type Answer<T> = Result<T, String>;
+
+pub struct Package {
+    repo: String,
+    row: Record,
+    provides: Vec<Relation>,
+    depends: Vec<Relation>,
+    conflicts: Vec<Relation>,
+    replaces: Vec<Relation>,
+}
+
+pub struct Request {
+    pub upgrade: bool,
+    pub needed: bool,
+    pub strict: bool,
+    pub targets: Vec<String>,
+    pub ignore: Vec<Vec<u8>>,
+    pub ignore_groups: Vec<Vec<u8>>,
+}
+
+pub struct Plan {
+    pub install: Vec<usize>,
+    pub remove: Vec<usize>,
+    pub cycles: Vec<Vec<usize>>,
+    pub explicit: Vec<usize>,
+}
+
+fn text(raw: &[u8]) -> &str { std::str::from_utf8(raw).unwrap() }
+
+fn parse(raw: &[u8]) -> Answer<Relation> {
+    relation(raw).ok_or_else(|| format!("invalid dependency expression {}", text(raw)))
+}
+
+fn relations(raw: &[Vec<u8>]) -> Answer<Vec<Relation>> {
+    raw.iter().map(|s| parse(s)).collect()
+}
+
+impl Package {
+    pub fn new(repo: String, row: Record) -> Answer<Self> {
+        let provides = relations(&row.provides)?;
+        if provides.iter().any(|r| !matches!(r.op, Op::Any | Op::Eq)) {
+            return Err(format!("invalid provision in {}", text(&row.name)));
+        }
+        Ok(Self {
+            repo, provides, depends: relations(&row.depends)?,
+            conflicts: relations(&row.conflicts)?, replaces: relations(&row.replaces)?, row,
+        })
+    }
+
+    fn name(&self) -> &str { text(&self.row.name) }
+
+    fn literal(&self, r: &Relation) -> bool {
+        satisfies(r, &self.row.name, Some(&self.row.version))
+    }
+
+    fn offers(&self, r: &Relation) -> bool {
+        self.literal(r) || self.provides.iter().any(|p| {
+            let v = if matches!(p.op, Op::Eq) { Some(p.version.as_slice()) } else { None };
+            satisfies(r, &p.name, v)
+        })
+    }
+
+    fn ignored(&self, q: &Request) -> bool {
+        q.ignore.contains(&self.row.name)
+            || self.row.groups.iter().any(|g| q.ignore_groups.contains(g))
+    }
+}
+
+#[derive(Default)]
+struct Index {
+    names: Names,
+    offers: Names,
+}
+
+impl Index {
+    fn add(&mut self, id: usize, pkg: &Package) {
+        self.names.entry(pkg.row.name.clone()).or_default().push(id);
+        for provision in &pkg.provides {
+            let ids = self.offers.entry(provision.name.clone()).or_default();
+            if ids.last() != Some(&id) { ids.push(id); }
+        }
+    }
+
+    fn matching(&self, packages: &[Package], r: &Relation) -> Vec<usize> {
+        let mut ids = Vec::new();
+        for &id in self.names.get(&r.name).into_iter().flatten() {
+            if packages[id].literal(r) { ids.push(id); }
+        }
+        for &id in self.offers.get(&r.name).into_iter().flatten() {
+            if !ids.contains(&id) && packages[id].offers(r) { ids.push(id); }
+        }
+        ids
+    }
+}
+
+pub struct Catalog {
+    pub packages: Vec<Package>,
+    sync: Index,
+    groups: Names,
+    replacements: Names,
+    pub base: usize,
+}
+
+impl Catalog {
+    pub fn new(packages: Vec<Package>) -> Self {
+        let mut sync = Index::default();
+        let mut groups = Names::new();
+        let mut replacements = Names::new();
+        for (id, pkg) in packages.iter().enumerate() {
+            sync.add(id, pkg);
+            for g in &pkg.row.groups { groups.entry(g.clone()).or_default().push(id); }
+            for r in &pkg.replaces { replacements.entry(r.name.clone()).or_default().push(id); }
+        }
+        Self { base: packages.len(), packages, sync, groups, replacements }
+    }
+
+    fn choose(&self, r: &Relation, repo: Option<&str>, request: &Request,
+              explicit: bool, installed: &Index) -> Answer<Option<usize>> {
+        let mut alternatives = Vec::new();
+        for id in self.sync.matching(&self.packages, r) {
+            let p = &self.packages[id];
+            if repo.is_some() && repo != Some(&p.repo) { continue; }
+            if !explicit && p.ignored(request) { continue; }
+            if p.literal(r) { return Ok(Some(id)); }
+            alternatives.push(id);
+        }
+        if let Some(&id) = alternatives.iter().find(|&&id| {
+            installed.names.contains_key(&self.packages[id].row.name)
+        }) {
+            return Ok(Some(id));
+        }
+        if request.strict && alternatives.len() > 1 {
+            let names: Vec<_> = alternatives.iter().map(|&i| self.packages[i].name()).collect();
+            return Err(format!("ambiguous provider for {}: {}", text(&r.name), names.join(", ")));
+        }
+        Ok(alternatives.first().copied())
+    }
+
+    fn targets(&self, request: &Request, installed: &Index) -> Answer<Vec<usize>> {
+        let mut result = Vec::new();
+        let mut seen = HashMap::new();
+        for target in &request.targets {
+            let (repo, expr) = match target.split_once('/') {
+                Some((repo, name)) => (Some(repo), name),
+                None => (None, target.as_str()),
+            };
+            let r = parse(expr.as_bytes())?;
+            let mut choices = Vec::new();
+            if let Some(id) = self.choose(&r, repo, request, true, installed)? {
+                choices.push(id);
+            } else if let Some(members) = self.groups.get(expr.as_bytes()) {
+                let mut grouped = HashSet::new();
+                for &id in members {
+                    let pkg = &self.packages[id];
+                    if repo.is_none() || repo == Some(&pkg.repo) {
+                        if grouped.insert(pkg.name()) { choices.push(id); }
+                    }
+                }
+            }
+            if choices.is_empty() { return Err(format!("target not found: {}", target)); }
+            for id in choices {
+                let pkg = &self.packages[id];
+                if let Some(old) = seen.insert(pkg.name(), id) {
+                    if old != id { return Err(format!("conflicting targets for {}", pkg.name())); }
+                    continue;
+                }
+                if request.needed {
+                    if let Some(old) = installed.names.get(&pkg.row.name) {
+                        if matches!(compare(&self.packages[old[0]].row.version, &pkg.row.version),
+                                    Sign::Equal) { continue; }
+                    }
+                }
+                result.push(id);
+            }
+        }
+        Ok(result)
+    }
+
+    fn upgrades(&self, request: &Request, selected: &mut Selection) -> Answer<()> {
+        for old in self.base..self.packages.len() {
+            let p = &self.packages[old];
+            if p.ignored(request) || selected.index.names.contains_key(&p.row.name) { continue; }
+            let same = self.sync.names.get(&p.row.name).map(|ids| ids[0]);
+            let mut replacement_repo = None;
+            for &id in self.replacements.get(&p.row.name).into_iter().flatten() {
+                let candidate = &self.packages[id];
+                if let Some(current) = same {
+                    if current < id && self.packages[current].repo != candidate.repo { break; }
+                }
+                if let Some(repo) = replacement_repo {
+                    if repo != &candidate.repo { break; }
+                }
+                if !candidate.ignored(request) && candidate.replaces.iter().any(|r| p.literal(r)) {
+                    replacement_repo = Some(&candidate.repo);
+                    selected.select(self, id)?;
+                    selected.retired.insert(old);
+                }
+            }
+            if replacement_repo.is_some() { continue; }
+            if let Some(id) = same {
+                let next = &self.packages[id];
+                if !next.ignored(request)
+                    && matches!(compare(&next.row.version, &p.row.version), Sign::Greater) {
+                    selected.select(self, id)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn solve(&self, request: &Request) -> Answer<Plan> {
+        let mut installed = Index::default();
+        for id in self.base..self.packages.len() {
+            installed.add(id, &self.packages[id]);
+        }
+        let mut selected = Selection::default();
+        let explicit = self.targets(request, &installed)?;
+        for &id in &explicit { selected.select(self, id)?; }
+        if request.upgrade { self.upgrades(request, &mut selected)?; }
+
+        // Resolve roots in request order. Explicit providers take priority.
+        let roots = selected.ids.clone();
+        let mut visited = HashSet::new();
+        let mut discovered = Vec::new();
+        for root in roots {
+            if !visited.insert(root) { continue; }
+            discovered.push(root);
+            let mut stack = vec![(root, 0)];
+            while let Some((id, i)) = stack.pop() {
+                let user = &self.packages[id];
+                if i == user.depends.len() { continue; }
+                stack.push((id, i + 1));
+                let r = &user.depends[i];
+                if installed.matching(&self.packages, r).iter()
+                    .any(|&old| !selected.outgoing(self, old)) { continue; }
+                let matches = selected.index.matching(&self.packages, r);
+                let provider = if let Some(&found) = matches.first() {
+                    found
+                } else {
+                    self.choose(r, None, request, false, &installed)?
+                        .ok_or_else(|| format!("missing dependency {} required by {}",
+                                             text(&user.row.depends[i]), user.name()))?
+                };
+                selected.select(self, provider)?;
+                if visited.insert(provider) {
+                    discovered.push(provider);
+                    stack.push((provider, 0));
+                }
+            }
+        }
+        selected.ids = discovered;
+        selected.finish(self, explicit)
+    }
+}
+
+#[derive(Default)]
+struct Selection {
+    index: Index,
+    ids: Vec<usize>,
+    retired: HashSet<usize>,
+}
+
+impl Selection {
+    fn select(&mut self, db: &Catalog, id: usize) -> Answer<()> {
+        let p = &db.packages[id];
+        if let Some(v) = self.index.names.get(&p.row.name) {
+            if v[0] == id { return Ok(()); }
+            return Err(format!("conflicting versions of {}", p.name()));
+        }
+        self.index.add(id, p);
+        self.ids.push(id);
+        Ok(())
+    }
+
+    fn outgoing(&self, db: &Catalog, old: usize) -> bool {
+        self.retired.contains(&old) || self.index.names.contains_key(&db.packages[old].row.name)
+    }
+
+    fn finish(&self, db: &Catalog, explicit: Vec<usize>) -> Answer<Plan> {
+        let pkgs = &db.packages;
+        let mut final_index = Index::default();
+        let (mut kept, mut remove) = (Vec::new(), Vec::new());
+        for old in db.base..pkgs.len() {
+            if self.outgoing(db, old) { remove.push(old); } else { kept.push(old); }
+        }
+        for &id in kept.iter().chain(&self.ids) { final_index.add(id, &pkgs[id]); }
+
+        // Start afresh. A change can break a dependency of an untouched user.
+        let rank: HashMap<_,_> = self.ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+        let mut graph = HashMap::new();
+        let mut edges = HashMap::new();
+        for &id in kept.iter().chain(&self.ids) {
+            let p = &pkgs[id];
+            let mut node = Node {
+                id, incoming: id < db.base, needs: Vec::new(),
+                conflicts: Vec::new(), replaces: Vec::new(),
+            };
+            let mut children = Vec::new();
+            for (i, r) in p.depends.iter().enumerate() {
+                let providers = final_index.matching(pkgs, r);
+                if providers.is_empty() {
+                    return Err(format!("missing dependency {} required by {}",
+                                       text(&p.row.depends[i]), p.name()));
+                }
+                if node.incoming {
+                    for &k in &providers {
+                        if k < db.base && !children.contains(&k) { children.push(k); }
+                    }
+                }
+                node.needs.push(Need { providers, path: Vec::new() });
+            }
+            for r in &p.conflicts {
+                for k in final_index.matching(pkgs, r) {
+                    if k != id { node.conflicts.push(k); }
+                }
+            }
+            if node.incoming {
+                for &old in &remove {
+                    if p.row.name == pkgs[old].row.name ||
+                        p.replaces.iter().any(|r| pkgs[old].literal(r)) {
+                        node.replaces.push(old);
+                    }
+                }
+            }
+            children.sort_by_key(|id| rank[id]);
+            edges.insert(id, children);
+            graph.insert(id, node);
+        }
+        let (install, cycles) = order(&self.ids, &edges, &mut graph);
+        let nodes: Vec<_> = kept.iter().chain(&install).map(|i| graph.remove(i).unwrap()).collect();
+        if !check::valid(&nodes, &remove) {
+            for node in &nodes {
+                if let Some(&other) = node.conflicts.first() {
+                    return Err(format!("conflict between {} and {}", pkgs[node.id].name(),
+                                       pkgs[other].name()));
+                }
+            }
+            return Err("invalid replacement or dependency order".into());
+        }
+        Ok(Plan { install, remove, cycles, explicit })
+    }
+}
+
+// Iterative depth first search. A back edge has a return path along the
+// active stack. Only actual dependency edges can justify a late provider.
+fn order(roots: &[usize], edges: &HashMap<usize, Vec<usize>>, graph: &mut HashMap<usize, Node>)
+    -> (Vec<usize>, Vec<Vec<usize>>) {
+    let mut seen = HashSet::new();
+    let mut done = HashSet::new();
+    let mut stack = Vec::new();
+    let mut out = Vec::new();
+    let mut cycles = Vec::new();
+    for &root in roots {
+        if !seen.insert(root) { continue; }
+        stack.push((root, 0));
+        while let Some(&(id, cursor)) = stack.last() {
+            if let Some(&k) = edges[&id].get(cursor) {
+                stack.last_mut().unwrap().1 += 1;
+                if seen.insert(k) {
+                    stack.push((k, 0));
+                } else if !done.contains(&k) {
+                    let path: Vec<_> = stack.iter().map(|&(x, _)| x).skip_while(|&x| x != k).collect();
+                    for need in &mut graph.get_mut(&id).unwrap().needs {
+                        if need.providers.contains(&k) { need.path = path.clone(); }
+                    }
+                    cycles.push(path);
+                }
+            } else {
+                stack.pop();
+                done.insert(id);
+                out.push(id);
+            }
+        }
+    }
+    (out, cycles)
+}

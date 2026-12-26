@@ -1,0 +1,149 @@
+//! Check the whole proposed transaction on a resolved graph. IDs identify
+//! versions, not names. An offer includes all matching concrete and virtual IDs.
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Drop)]
+pub struct Need {
+    pub providers: Vec<usize>,
+    // Optional witness from a late provider back to its user, endpoints included.
+    pub path: Vec<usize>,
+}
+
+#[derive(Drop)]
+pub struct Node {
+    pub id: usize,
+    pub incoming: bool,
+    pub needs: Vec<Need>,
+    pub conflicts: Vec<usize>,
+    // Old IDs replaced explicitly or by a new version of the same package.
+    pub replaces: Vec<usize>,
+}
+
+fn contains(ids: &[usize], id: usize) -> bool
+    ensures { result ≡ specs.member ids.now id }
+{
+    for &item in ids {
+        if item == id { return true; }
+    }
+    false
+}
+
+fn overlap(left: &[usize], right: &[usize]) -> bool
+    ensures { result ≡ specs.overlap left.now right.now }
+{
+    for &key in left {
+        if contains(right, key) { return true; }
+    }
+    false
+}
+
+fn uses(needs: &[Need], id: usize) -> bool
+    ensures { result ≡ specs.uses needs.now id }
+{
+    for need in needs {
+        if contains(&need.providers, id) { return true; }
+    }
+    false
+}
+
+fn edge(nodes: &[Node], from: usize, to: usize) -> bool
+    ensures { result ≡ specs.edge nodes.now from to }
+{
+    for node in nodes {
+        if node.id == from && node.incoming && uses(&node.needs, to) { return true; }
+    }
+    false
+}
+
+fn walk(nodes: &[Node], start: usize, tail: &[usize], user: usize) -> bool
+    ensures { result ≡ specs.walk nodes.now start tail.now user }
+{
+    let mut here = start;
+    for &next in tail {
+        if !edge(nodes, here, next) { return false; }
+        here = next;
+    }
+    here == user
+}
+
+fn cycle(nodes: &[Node], need: &Need, user: usize) -> bool
+    ensures { result ≡ specs.cycle nodes.now need.now user }
+{
+    match need.path.split_first() {
+        None => false,
+        Some((&start, tail)) => contains(&need.providers, start) && walk(nodes, start, tail, user),
+    }
+}
+
+fn ordered(nodes: &[Node], needs: &[Need], earlier: &[usize], user: usize) -> bool
+    ensures { result ≡ specs.ordered nodes.now needs.now earlier.now user }
+{
+    for need in needs {
+        if !overlap(&need.providers, earlier) && !cycle(nodes, need, user) {
+            return false;
+        }
+    }
+    true
+}
+
+fn closed(needs: &[Need], ids: &[usize]) -> bool
+    ensures { result ≡ specs.closed needs.now ids.now }
+{
+    for need in needs {
+        if !overlap(&need.providers, ids) { return false; }
+    }
+    true
+}
+
+fn justified(nodes: &[Node], id: usize) -> bool
+    ensures { result ≡ specs.justified nodes.now id }
+{
+    for node in nodes {
+        if node.incoming && contains(&node.replaces, id) { return true; }
+    }
+    false
+}
+
+fn removals(nodes: &[Node], removed: &[usize]) -> bool
+    ensures { result ≡ specs.removals nodes.now removed.now }
+{
+    for &old in removed {
+        if !justified(nodes, old) { return false; }
+    }
+    true
+}
+
+fn identifiers(nodes: &[Node]) -> Vec<usize>
+    ensures { result ≡ specs.ids nodes.now }
+{
+    let mut out = Vec::new();
+    for node in nodes {
+        out.push(node.id);
+    }
+    out
+}
+
+fn review(nodes: &[Node], ids: &[usize]) -> bool
+    ensures { result ≡ specs.review nodes.now ids.now [] nodes.now }
+{
+    let mut earlier = Vec::new();
+    for node in nodes {
+        if contains(&earlier, node.id) || overlap(&node.conflicts, ids)
+            || !closed(&node.needs, ids) {
+            return false;
+        }
+        if node.incoming && !ordered(nodes, &node.needs, &earlier, node.id) {
+            return false;
+        }
+        earlier.push(node.id);
+    }
+    true
+}
+
+/// Supply retained packages followed by the proposed installation order.
+pub fn valid(nodes: &[Node], removed: &[usize]) -> bool
+    ensures { result ≡ specs.valid nodes.now removed.now }
+{
+    removals(nodes, removed) && review(nodes, &identifiers(nodes))
+}
