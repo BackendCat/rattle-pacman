@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use Bool, true, false, ◌≡◌
+from Rattle.restart.types use Action, Slot
+from Rattle.restart.types.Action use Idle, Discard, Replay, Retire
+from Rattle.restart.types.Slot use Move, Done
+
+abbrev pub next : Bool → Bool → Bool → Action
+next false false false = Idle
+next false false true = Discard
+next true true true = Replay
+next true true false = Retire
+next _ _ _ = Action.Stop
+
+abbrev pub slot : Bool → Bool → Slot
+slot true false = Move
+slot false true = Done
+slot _ _ = Slot.Stop
