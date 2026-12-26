@@ -1,4 +1,4 @@
-"""Run only as tester on the builder. See solving/README.md."""
+"""Run only as tester on the builder. See solving/tests/comparison.md."""
 from collections import defaultdict
 import argparse
 import hashlib
