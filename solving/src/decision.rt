@@ -124,18 +124,20 @@ impl Catalog {
     fn choose(&self, r: &Relation, repo: Option<&str>, request: &Request,
               explicit: bool, installed: &Index) -> Answer<Option<usize>> {
         let mut alternatives = Vec::new();
+        let mut seen = HashSet::new();
         for id in self.sync.matching(&self.packages, r) {
             let p = &self.packages[id];
             if repo.is_some() && repo != Some(&p.repo) { continue; }
             if !explicit && p.ignored(request) { continue; }
             if p.literal(r) { return Ok(Some(id)); }
-            alternatives.push(id);
+            if seen.insert(p.name()) { alternatives.push(id); }
         }
-        if let Some(&id) = alternatives.iter().find(|&&id| {
+        // An installed provider wins a tie. Multiple installed alternatives
+        // still require a decision in strict mode.
+        let present: Vec<_> = alternatives.iter().copied().filter(|&id| {
             installed.names.contains_key(&self.packages[id].row.name)
-        }) {
-            return Ok(Some(id));
-        }
+        }).collect();
+        if !present.is_empty() { alternatives = present; }
         if request.strict && alternatives.len() > 1 {
             let names: Vec<_> = alternatives.iter().map(|&i| self.packages[i].name()).collect();
             return Err(format!("ambiguous provider for {}: {}", text(&r.name), names.join(", ")));

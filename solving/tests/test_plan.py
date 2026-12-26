@@ -42,9 +42,25 @@ class Solver(TestCase):
             run(a, b, c, strict_providers=True)
         self.assertEqual(run(a, b, c, targets=["a", "c"], strict_providers=True).install, (c, a))
         self.assertEqual(run(a, b, c, ignore=["b"]).install, (c, a))
+        self.assertEqual(run(b, c, targets=["abi"], installed=[c], strict_providers=True).install, (c,))
+        with self.assertRaisesRegex(Refusal, "ambiguous provider"):
+            run(b, c, targets=["abi"], installed=[b, c], strict_providers=True)
+        with self.assertRaisesRegex(Refusal, "missing dependency abi"):
+            run(a, b, ignore=["b"])
         for provision in ("abi", "abi=1"):
             with self.assertRaisesRegex(Refusal, "missing dependency abi>=2 required by a"):
                 run(a, pkg("b", "9-1", provides=provision))
+
+    def test_alternative_versions(self):
+        old = pkg("old", "2-1")
+        a = pkg("a", replaces="old<2", conflicts="old<2")
+        self.assertFalse(run(a, targets=[], upgrade=True, installed=[old]).remove)
+        self.assertEqual(run(a, installed=[old]).install, (a,))
+        newer = pkg("old", "2-2")
+        with self.assertRaisesRegex(Refusal, "missing dependency old=2-1 required by kept"):
+            run(newer, targets=[], upgrade=True, installed=[old, pkg("kept", depends="old=2-1")])
+        with self.assertRaisesRegex(Refusal, "conflict between a and b"):
+            run(pkg("a", conflicts="abi>=2"), pkg("b", provides="abi=2"), targets=["a","b"])
 
     def test_repo_group_and_versions(self):
         a = pkg("a", "2-1", groups="tools")
@@ -105,7 +121,8 @@ class Solver(TestCase):
                 run(pkg("a"), targets=[target])
         with self.assertRaises(Refusal):
             run(pkg("a", provides="bad<2"))
-        for status, data in [(1, b"OK\t0\t\t\t0\n"), (0, b""), (0, b"OK\t1\t\t\t\n"),
+        for status, data in [(0, b"OK\t0\t\t\t0"), (0, b"OK\t0\t\t\t0\nNO\tbad\n"),
+                             (1, b"OK\t0\t\t\t0\n"), (0, b""), (0, b"OK\t1\t\t\t\n"),
                              (0, b"OK\t0 0\t\t\t\n"), (0, b"OK\t0\t0\t\t\n")]:
             with patch("solving.subprocess.run", return_value=SimpleNamespace(
                     stdout=data, returncode=status)), self.assertRaises(ValueError):

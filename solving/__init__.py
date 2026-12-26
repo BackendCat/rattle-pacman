@@ -98,9 +98,11 @@ def _batch(repos, requests):
                               stdout=subprocess.PIPE, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"cannot run the package planner: {exc}") from exc
-    replies = proc.stdout.decode("ascii").splitlines()
     if proc.returncode:
         raise ValueError("the package planner failed")
+    if not proc.stdout.endswith(b"\n"):
+        raise ValueError("unterminated response from the package planner")
+    replies = proc.stdout.decode("ascii")[:-1].split("\n")
     if len(replies) == 1 and replies[0].startswith("INVALID\t"):
         raise Refusal(replies[0][8:])
     if len(replies) != len(states):
