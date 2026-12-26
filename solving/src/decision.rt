@@ -1,7 +1,7 @@
 //! Read-only sync decisions. IDs are stable positions in a single catalogue.
 //! Old records follow all repository records, even for same-name upgrades.
 use std::collections::{HashMap, HashSet};
-use check::{Need, Node};
+use verify::Old;
 use record::Record;
 use version::{Op, Relation, Sign, compare, relation, satisfies};
 
@@ -299,10 +299,7 @@ impl Selection {
         let mut edges = HashMap::new();
         for &id in kept.iter().chain(&self.ids) {
             let p = &pkgs[id];
-            let mut node = Node {
-                id, incoming: id < db.base, needs: Vec::new(),
-                conflicts: Vec::new(), replaces: Vec::new(),
-            };
+            let mut needs = Vec::new();
             let mut children = Vec::new();
             for (i, r) in p.depends.iter().enumerate() {
                 let providers = final_index.matching(pkgs, r);
@@ -310,37 +307,34 @@ impl Selection {
                     return Err(format!("missing dependency {} required by {}",
                                        text(&p.row.depends[i]), p.name()));
                 }
-                if node.incoming {
+                if id < db.base {
                     for &k in &providers {
                         if k < db.base && !children.contains(&k) { children.push(k); }
                     }
                 }
-                node.needs.push(Need { providers, path: Vec::new() });
-            }
-            for r in &p.conflicts {
-                for k in final_index.matching(pkgs, r) {
-                    if k != id { node.conflicts.push(k); }
-                }
-            }
-            if node.incoming {
-                for &old in &remove {
-                    if p.row.name == pkgs[old].row.name ||
-                        p.replaces.iter().any(|r| pkgs[old].literal(r)) {
-                        node.replaces.push(old);
-                    }
-                }
+                needs.push((providers, Vec::new()));
             }
             children.sort_by_key(|id| rank[id]);
             edges.insert(id, children);
-            graph.insert(id, node);
+            graph.insert(id, needs);
         }
         let (install, cycles) = order(&self.ids, &edges, &mut graph);
-        let nodes: Vec<_> = kept.iter().chain(&install).map(|i| graph.remove(i).unwrap()).collect();
-        if !check::valid(&nodes, &remove) {
-            for node in &nodes {
-                if let Some(&other) = node.conflicts.first() {
-                    return Err(format!("conflict between {} and {}", pkgs[node.id].name(),
-                                       pkgs[other].name()));
+        let entries: Vec<_> = kept.iter().chain(&install).map(|&id| {
+            let paths = graph.remove(&id).unwrap().into_iter().map(|(_, path)| path).collect();
+            verify::entry(id, id < db.base, &pkgs[id].row, paths)
+        }).collect();
+        let old: Vec<_> = remove.iter().map(|&id| Old {
+            id, name: pkgs[id].row.name.clone(), version: pkgs[id].row.version.clone(),
+        }).collect();
+        if !verify::approve(&entries, &old) {
+            for e in &entries {
+                for r in &pkgs[e.id].conflicts {
+                    for k in final_index.matching(pkgs, r) {
+                        if k != e.id {
+                            return Err(format!("conflict between {} and {}", pkgs[e.id].name(),
+                                               pkgs[k].name()));
+                        }
+                    }
                 }
             }
             return Err("invalid replacement or dependency order".into());
@@ -351,7 +345,9 @@ impl Selection {
 
 // Iterative depth first search. A back edge has a return path along the
 // active stack. Only actual dependency edges can justify a late provider.
-fn order(roots: &[usize], edges: &HashMap<usize, Vec<usize>>, graph: &mut HashMap<usize, Node>)
+type Evidence = HashMap<usize, Vec<(Vec<usize>, Vec<usize>)>>;
+
+fn order(roots: &[usize], edges: &HashMap<usize, Vec<usize>>, graph: &mut Evidence)
     -> (Vec<usize>, Vec<Vec<usize>>) {
     let mut seen = HashSet::new();
     let mut done = HashSet::new();
@@ -368,8 +364,8 @@ fn order(roots: &[usize], edges: &HashMap<usize, Vec<usize>>, graph: &mut HashMa
                     stack.push((k, 0));
                 } else if !done.contains(&k) {
                     let path: Vec<_> = stack.iter().map(|&(x, _)| x).skip_while(|&x| x != k).collect();
-                    for need in &mut graph.get_mut(&id).unwrap().needs {
-                        if need.providers.contains(&k) { need.path = path.clone(); }
+                    for (providers, witness) in graph.get_mut(&id).unwrap() {
+                        if providers.contains(&k) { *witness = path.clone(); }
                     }
                     cycles.push(path);
                 }

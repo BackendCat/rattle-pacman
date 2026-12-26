@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "verify",
+    visibility = ["//visibility:public"],
+    deps = ["//reading/record", "//reading/version", "//solving/check", "@rattle//library/std"],
+)

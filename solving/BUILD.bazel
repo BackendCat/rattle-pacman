@@ -2,5 +2,5 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "planner",
-    deps = ["//reading/record", "//reading/version", "//solving/check", "@rattle//library/std"],
+    deps = ["//reading/record", "//reading/version", "//solving/verify", "@rattle//library/std"],
 )
