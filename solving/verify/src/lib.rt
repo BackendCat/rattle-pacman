@@ -175,7 +175,7 @@ fn retired(old: &[Old]) -> Vec<usize>
 pub fn approve(rows: &[Entry], old: &[Old]) -> bool
     ensures { result ≡ specs.approve rows.now old.now }
 {
-    valid(&project(rows, &catalogue(rows), old), &retired(old))
+    distinct(rows) && valid(&project(rows, &catalogue(rows), old), &retired(old))
 }
 
 fn copy_many(rows: &[Vec<u8>]) -> Vec<Vec<u8>>
@@ -254,4 +254,61 @@ pub fn transaction(before: Vec<Entry>, install: Vec<Entry>, remove: &[usize]) ->
     let (kept, old) = split(before, remove);
     if !unique(remove) || retired(&old).as_slice() != remove { return false; }
     approve(&join(kept, install), &old)
+}
+
+#[derive(Drop)]
+pub struct Decision {
+    pub install: Vec<usize>,
+    pub remove: Vec<usize>,
+    pub explicit: Vec<usize>,
+}
+
+fn has_name(seen: &[Vec<u8>], name: &[u8]) -> bool
+    ensures { result ≡ specs.hasName seen.now name.now }
+{
+    for item in seen {
+        if item.as_slice() == name { return true; }
+    }
+    false
+}
+
+fn distinct(rows: &[Entry]) -> bool
+    ensures { result ≡ specs.distinct [] rows.now }
+{
+    let mut seen = Vec::new();
+    for e in rows {
+        if has_name(&seen, &e.row.name) { return false; }
+        seen.push(e.row.name.clone());
+    }
+    true
+}
+
+fn ids(rows: &[Entry]) -> Vec<usize>
+    ensures { result ≡ specs.ids rows.now }
+{
+    let mut out = Vec::new();
+    for e in rows { out.push(e.id); }
+    out
+}
+
+fn includes(all: &[usize], required: &[usize]) -> bool
+    ensures { result ≡ specs.includes all.now required.now }
+{
+    for &id in required {
+        if !member(all, id) { return false; }
+    }
+    true
+}
+
+/// Return exactly the checked IDs, including every explicit install root.
+/// The caller resolves request expressions to IDs before invoking this gate.
+pub fn decide(before: Vec<Entry>, install: Vec<Entry>, remove: Vec<usize>, explicit: Vec<usize>)
+    -> Option<Decision>
+    ensures { result ≡ specs.decide before install remove explicit }
+{
+    let order = ids(&install);
+    if !includes(&order, &explicit) || !transaction(before, install, &remove) {
+        return None;
+    }
+    Some(Decision { install: order, remove, explicit })
 }

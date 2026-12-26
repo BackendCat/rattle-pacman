@@ -26,10 +26,8 @@ pub struct Request {
 }
 
 pub struct Plan {
-    pub install: Vec<usize>,
-    pub remove: Vec<usize>,
+    pub checked: verify::Decision,
     pub cycles: Vec<Vec<usize>>,
-    pub explicit: Vec<usize>,
 }
 
 fn text(raw: &[u8]) -> &str { std::str::from_utf8(raw).unwrap() }
@@ -327,21 +325,25 @@ impl Selection {
             let paths = graph.remove(&id).unwrap().into_iter().map(|(_, path)| path).collect();
             verify::entry(id, true, &pkgs[id].row, paths)
         }).collect();
-        if !verify::transaction(before, entries, &remove) {
-            for &id in kept.iter().chain(&install) {
-                for r in &pkgs[id].conflicts {
-                    for k in final_index.matching(pkgs, r) {
-                        if k != id {
-                            return Err(format!("conflict between {} and {}", pkgs[id].name(),
-                                               pkgs[k].name()));
-                        }
-                    }
+        let checked = match verify::decide(before, entries, remove, explicit) {
+            Some(checked) => checked,
+            None => return Err(explain(&kept, &install, pkgs, &final_index)),
+        };
+        Ok(Plan { checked, cycles })
+    }
+}
+
+fn explain(kept: &[usize], install: &[usize], pkgs: &[Package], final_index: &Index) -> String {
+    for &id in kept.iter().chain(install) {
+        for r in &pkgs[id].conflicts {
+            for k in final_index.matching(pkgs, r) {
+                if k != id {
+                    return format!("conflict between {} and {}", pkgs[id].name(), pkgs[k].name());
                 }
             }
-            return Err("invalid replacement or dependency order".into());
         }
-        Ok(Plan { install, remove, cycles, explicit })
     }
+    "invalid package set, replacement or dependency order".into()
 }
 
 // Iterative depth first search. A back edge has a return path along the
