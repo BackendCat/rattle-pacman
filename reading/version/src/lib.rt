@@ -83,3 +83,191 @@ pub fn relation(bytes: &[u8]) -> Option<Relation>
     }
     Some(r)
 }
+
+#[derive(Drop)]
+struct Part {
+    // 0 for a trailing delimiter, 1 for letters and 2 for digits.
+    kind: u8,
+    gap: Vec<u8>,
+    text: Vec<u8>,
+}
+
+#[derive(Drop)]
+struct Runs {
+    parts: Vec<Part>,
+    last: Part,
+}
+
+fn empty() -> Part
+    ensures { result ≡ specs.empty }
+{
+    Part { kind: 0, gap: Vec::new(), text: Vec::new() }
+}
+
+// Keep the separator count, but never convert a decimal run to a machine integer.
+fn feed(mut runs: Runs, b: u8) -> Runs
+    ensures { result ≡ specs.feed runs b }
+{
+    let kind = if digit(b) { 2 } else if alpha(b) { 1 } else { 0 };
+    if runs.last.kind != 0 && runs.last.kind != kind {
+        runs.parts.push(runs.last);
+        runs.last = empty();
+    }
+    runs.last.kind = kind;
+    if kind == 0 {
+        runs.last.gap.push(b);
+    } else if b != b'0' || !runs.last.text.is_empty() {
+        runs.last.text.push(b);
+    }
+    runs
+}
+
+fn tokenize(bytes: &[u8]) -> Vec<Part>
+    ensures { result ≡ specs.tokens bytes.now }
+{
+    let mut runs = Runs { parts: Vec::new(), last: empty() };
+    for &b in bytes {
+        runs = feed(runs, b);
+    }
+    if !bytes.is_empty() {
+        runs.parts.push(runs.last);
+    }
+    runs.parts
+}
+
+fn order(x: usize, y: usize) -> Sign
+    ensures { result ≡ specs.order x y }
+{
+    if x < y { Sign::Less } else if x > y { Sign::Greater } else { Sign::Equal }
+}
+
+fn piece(x: &Part, y: &Part) -> Sign
+    ensures { result ≡ specs.piece x.now y.now }
+{
+    if x.kind == 0 || y.kind == 0 {
+        // After skipping separators an empty tail lies between alpha and numeric.
+        return order(rank(x.kind), rank(y.kind));
+    }
+    if x.gap.len() != y.gap.len() {
+        return order(x.gap.len(), y.gap.len());
+    }
+    if x.kind != y.kind {
+        return order(x.kind as usize, y.kind as usize);
+    }
+    if x.kind == 2 && x.text.len() != y.text.len() {
+        return order(x.text.len(), y.text.len());
+    }
+    match x.text.cmp(&y.text) {
+        std::cmp::Ordering::Less => Sign::Less,
+        std::cmp::Ordering::Equal => Sign::Equal,
+        std::cmp::Ordering::Greater => Sign::Greater,
+    }
+}
+
+fn rank(kind: u8) -> usize
+    ensures { result ≡ specs.rank kind }
+{
+    if kind == 1 { 0 } else if kind == 0 { 1 } else { 2 }
+}
+
+fn suffix(x: &Part) -> bool
+    ensures { result ≡ specs.suffix x.now }
+{
+    x.kind == 1 && x.gap.is_empty()
+}
+
+fn series(left: &[Part], right: &[Part]) -> Sign
+    ensures { result ≡ specs.series left.now right.now }
+{
+    let mut rest = right;
+    for x in left {
+        match rest.split_first() {
+            None => return if suffix(x) { Sign::Less } else { Sign::Greater },
+            Some((y, tail)) => {
+                let result = piece(x, y);
+                if !matches!(result, Sign::Equal) { return result; }
+                rest = tail;
+            }
+        }
+    }
+    match rest.split_first() {
+        None => Sign::Equal,
+        Some((y, _)) => if suffix(y) { Sign::Greater } else { Sign::Less },
+    }
+}
+
+#[derive(Drop)]
+struct Version {
+    epoch: Vec<u8>,
+    body: Vec<u8>,
+    release: Vec<u8>,
+    prefix: bool,
+    dash: bool,
+}
+
+fn append(mut v: Version, b: u8) -> Version
+    ensures { result ≡ specs.append v b }
+{
+    if b == b':' && v.prefix {
+        v.epoch = v.body;
+        v.body = Vec::new();
+    } else if b == b'-' {
+        if v.dash {
+            v.body.push(b'-');
+            v.body.extend_from_slice(&v.release);
+            v.release = Vec::new();
+        }
+        v.dash = true;
+    } else if v.dash {
+        v.release.push(b);
+    } else {
+        v.body.push(b);
+    }
+    v.prefix = v.prefix && digit(b);
+    v
+}
+
+fn parse(bytes: &[u8]) -> Version
+    ensures { result ≡ specs.parse bytes.now }
+{
+    let mut v = Version {
+        epoch: Vec::new(), body: Vec::new(), release: Vec::new(), prefix: true, dash: false,
+    };
+    for &b in bytes {
+        v = append(v, b);
+    }
+    if v.epoch.is_empty() { v.epoch.push(b'0'); }
+    v
+}
+
+fn component(a: &[u8], b: &[u8]) -> Sign
+    ensures { result ≡ specs.component a.now b.now }
+{
+    series(&tokenize(a), &tokenize(b))
+}
+
+/// Compare epoch, version and (only when both have it) release.
+/// This is a pairwise decision. Equal does not define an equivalence relation.
+pub fn compare(a: &[u8], b: &[u8]) -> Sign
+    ensures { result ≡ specs.compare a.now b.now }
+{
+    let x = parse(a);
+    let y = parse(b);
+    let epoch = component(&x.epoch, &y.epoch);
+    if !matches!(epoch, Sign::Equal) { return epoch; }
+    let body = component(&x.body, &y.body);
+    if !matches!(body, Sign::Equal) || !x.dash || !y.dash { return body; }
+    component(&x.release, &y.release)
+}
+
+/// Check one candidate. Supply None for an unversioned provision.
+pub fn satisfies(r: &Relation, name: &[u8], version: Option<&[u8]>) -> bool
+    ensures { result ≡ specs.matches r.now name.now (elim version [ None ↦ None | Some v ↦ Some v.now ]) }
+{
+    if r.name.as_slice() != name { return false; }
+    let sign = match version {
+        None => None,
+        Some(v) => Some(compare(v, &r.version)),
+    };
+    accepts(r.op, sign)
+}

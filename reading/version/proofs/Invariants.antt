@@ -1,6 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from Rattle.version.crate.given use parse-given
+from Rattle.version.specs use parseFrom, blank
+from Rattle.version.crate.given use tokenize-given, series-given
+from Rattle.version.specs use start, split, series as compareParts
 from Rattle.version.crate.given use relation-given
 from Rattle.version.specs use scan, initial
 from RattleGenerated.Prelude use ◌≡◌, [], length
@@ -8,4 +12,19 @@ from RattleGenerated.Prelude use ◌≡◌, [], length
 abbrev pub relation {𝓁} : relation-given {𝓁, _}
 relation = record {
   loop-b = λ now. scan now.r now.b-iterator ≡ scan initial now.bytes.now;
+}
+
+abbrev pub tokenize {𝓁} : tokenize-given {𝓁, _}
+tokenize = record {
+  loop-b = λ now. split now.runs now.b-iterator ≡ split start now.bytes.now;
+}
+
+abbrev pub series {𝓁} : series-given {𝓁, _}
+series = record {
+  loop-x = λ now. compareParts now.x-iterator now.rest.now ≡ compareParts now.left.now now.right.now;
+}
+
+abbrev pub parse {𝓁} : parse-given {𝓁, _}
+parse = record {
+  loop-b = λ now. parseFrom now.v now.b-iterator ≡ parseFrom blank now.bytes.now;
 }

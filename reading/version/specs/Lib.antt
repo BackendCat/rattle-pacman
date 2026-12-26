@@ -1,3 +1,6 @@
+from Rattle.version.types use Version
+from Rattle.version.types use Part, Runs
+use Rattle.core.specs.Traits.Cmp as cmp
 from RattleGenerated.Prelude use
   Bool, Option, List, Some, None, [], cond, eqb, ltb, leb, length, true, false, ℕ, not,
   ◌∷◌, ◌++◌, ◌≡◌, ◌&&◌, ◌||◌, refl
@@ -68,3 +71,93 @@ inclusive : relation [ 97, 62, 61, 50 ] ≡ Some (record { name = [ 97 ]; op = G
 inclusive = refl
 missing : relation [ 97, 62, 61 ] ≡ None
 missing = refl
+
+
+-- alpm-pkgver(7). A run carries its preceding separators. Numeric text is
+-- canonicalized by dropping all leading zeros, including the last zero.
+abbrev pub empty : Part
+empty = record { kind = 0; gap = []; text = [] }
+abbrev pub classify : ℕ → ℕ
+classify b = cond (digit b) 2 (cond (alpha b) 1 0)
+abbrev pub add : Part → ℕ → ℕ → Part
+add p k b = record {
+  kind = k;
+  gap = cond (eqb k 0) (p.gap ++ [ b ]) p.gap;
+  text = cond (eqb k 0 || (eqb b 48 && eqb (length p.text) 0)) p.text (p.text ++ [ b ]);
+}
+abbrev pub feed : Runs → ℕ → Runs
+feed r b = let k = classify b in
+  cond (eqb r.last.kind 0 || eqb r.last.kind k)
+    (record r { last = add r.last k b })
+    (record { parts = r.parts ++ [ r.last ]; last = add empty k b })
+abbrev pub split : Runs → List ℕ → Runs
+split r [] = r
+split r (b ∷ bs) = split (feed r b) bs
+abbrev pub start : Runs
+start = record { parts = []; last = empty }
+abbrev pub tokens : List ℕ → List Part
+tokens bs = let r = split start bs in cond (eqb (length bs) 0) r.parts (r.parts ++ [ r.last ])
+
+abbrev pub toSign : cmp.Ordering → Sign
+toSign cmp.Less = Less
+toSign cmp.Equal = Equal
+toSign cmp.Greater = Greater
+abbrev pub order : ℕ → ℕ → Sign
+order x y = cond (ltb x y) Less (cond (ltb y x) Greater Equal)
+abbrev pub rank : ℕ → ℕ
+rank k = cond (eqb k 1) 0 (cond (eqb k 0) 1 2)
+abbrev pub piece : Part → Part → Sign
+piece x y =
+  cond (eqb x.kind 0 || eqb y.kind 0) (order (rank x.kind) (rank y.kind))
+  (cond (not (eqb (length x.gap) (length y.gap))) (order (length x.gap) (length y.gap))
+  (cond (not (eqb x.kind y.kind)) (order x.kind y.kind)
+  (cond (eqb x.kind 2 && not (eqb (length x.text) (length y.text))) (order (length x.text) (length y.text))
+    (toSign (cmp.list_cmp cmp.nat_cmp x.text y.text)))))
+abbrev pub suffix : Part → Bool
+suffix x = eqb x.kind 1 && eqb (length x.gap) 0
+abbrev pub next : Sign → Sign → Sign
+next Equal later = later
+next other _ = other
+abbrev pub series : List Part → List Part → Sign
+series [] [] = Equal
+series [] (y ∷ _) = cond (suffix y) Greater Less
+series (x ∷ _) [] = cond (suffix x) Less Greater
+series (x ∷ xs) (y ∷ ys) = next (piece x y) (series xs ys)
+
+-- alpm-package-version(7). An initial decimal before a colon is the
+-- epoch. The final dash separates the release. Missing epoch means zero.
+abbrev pub blank : Version
+blank = record { epoch = []; body = []; release = []; prefix = true; dash = false }
+
+abbrev pub dash : Version → Version
+dash v = cond v.dash (record v { body = (v.body ++ [ 45 ]) ++ v.release; release = [] })
+  (record v { dash = true })
+
+abbrev pub append : Version → ℕ → Version
+append v b = let w =
+  cond (eqb b 58 && v.prefix) (record v { epoch = v.body; body = [] })
+  (cond (eqb b 45) (dash v)
+  (cond v.dash (record v { release = v.release ++ [ b ] }) (record v { body = v.body ++ [ b ] })))
+  in record w { prefix = v.prefix && digit b }
+
+abbrev pub parseFrom : Version → List ℕ → Version
+parseFrom v [] = cond (eqb (length v.epoch) 0) (record v { epoch = v.epoch ++ [ 48 ] }) v
+parseFrom v (b ∷ bs) = parseFrom (append v b) bs
+abbrev pub parse : List ℕ → Version
+parse = parseFrom blank
+abbrev pub component : List ℕ → List ℕ → Sign
+component a b = series (tokens a) (tokens b)
+abbrev pub compare : List ℕ → List ℕ → Sign
+compare a b = let x = parse a in let y = parse b in
+  next (component x.epoch y.epoch)
+    (next (component x.body y.body) (cond (x.dash && y.dash) (component x.release y.release) Equal))
+
+abbrev pub matches : Relation → List ℕ → Option (List ℕ) → Bool
+matches r name None = cmp.list_eq eqb r.name name && accepts r.op None
+matches r name (Some v) = cmp.list_eq eqb r.name name && accepts r.op (Some (compare v r.version))
+
+-- 1, 1-2 and 1-3 cannot be used as ordered map keys under this comparison.
+missing-release : compare [ 49 ] [ 49, 45, 50 ] ≡ Equal
+missing-release = refl
+ordered-release : compare [ 49, 45, 50 ] [ 49, 45, 51 ] ≡ Less
+ordered-release = refl
