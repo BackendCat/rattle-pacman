@@ -185,6 +185,20 @@ class Recovery(unittest.TestCase):
         self.assertTrue(any("existing mode 0755" in m and "0751" in m for m in result.messages))
         self.assertEqual(0o755, (self.root / "shared").stat().st_mode & 0o7777)
 
+    def test_unreadable_file(self):
+        pkg = archive(self.base / "exec", [("runner", "payload")], file_mode=0o111)
+        if os.geteuid():
+            with untouched(self.base), self.assertRaisesRegex(Refusal, "runner.*0111"):
+                apply(self.root, [pkg], require_empty=True)
+            # Exclusive offline callers can still recover a trusted journal.
+            self.pkgs = [pkg]
+            self.commit()
+            self.assertIsNotNone(recover(self.root))
+        else:
+            result = apply(self.root, [pkg], require_empty=True)
+            self.assertEqual(result, recover_empty(self.root, [pkg], check_complete=True))
+        self.assertEqual(0o111, (self.root / "runner").stat().st_mode & 0o7777)
+
     def test_read_only_parent(self):
         if not os.geteuid():
             self.skipTest("Needs unprivileged permissions")
