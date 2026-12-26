@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use
   Bool, Option, List, Some, None, [], cond, eqb, ltb, leb, length, true, false, ℕ, not,
-  ◌∷◌, ◌++◌, ◌≡◌, ◌&&◌, ◌||◌, refl
-from Rattle.metadata.types use Phase, Component, Row, Document
+  ◌+◌, ◌-◌, ◌*◌, ◌∷◌, ◌++◌, ◌≡◌, ◌&&◌, ◌||◌, refl
+from Rattle.metadata.types use Phase, Component, Row, Document, Escape
 from Rattle.metadata.types.Phase use Start, Key, Space, Value, Done, Bad
 from Rattle.metadata.types.Component use Empty, Dot, Pair, Normal, Unsafe
 
@@ -86,3 +86,23 @@ equals = refl
 percent : document [ 37, 65, 37, 10, 37, 66, 37 ] true ≡
   Some [ record { key = [ 65 ]; value = []; phase = Done }, valueRow [ 37, 66, 37 ] ]
 percent = refl
+
+abbrev pub decode : Escape → ℕ → Escape
+decode e b = cond (eqb e.left 0)
+  (cond (eqb b 92) (record e { left = 3; octal = 0 }) (record e { text = e.text ++ [ b ] }))
+  (cond (ltb 3 e.left || ltb 31 e.octal || ltb b 48 || ltb 55 b || (eqb e.left 3 && ltb 51 b))
+    (record e { left = 4 })
+    (let v = e.octal * 8 + (b - 48) in
+      record { text = cond (eqb (e.left - 1) 0) (e.text ++ [ v ]) e.text; left = e.left - 1; octal = v }))
+abbrev pub plain : Escape
+plain = record { text = []; left = 0; octal = 0 }
+abbrev pub expand : Escape → List ℕ → Escape
+expand e [] = e
+expand e (b ∷ bs) = expand (decode e b) bs
+abbrev pub unescape : List ℕ → Option (List ℕ)
+unescape bs = let e = expand plain bs in cond (eqb e.left 0) (Some e.text) None
+
+space : unescape [ 92, 48, 52, 48 ] ≡ Some [ 32 ]
+space = refl
+overflow : unescape [ 92, 52, 48, 48 ] ≡ None
+overflow = refl

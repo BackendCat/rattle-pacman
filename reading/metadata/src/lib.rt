@@ -134,3 +134,37 @@ pub fn document(bytes: &[u8], sections: bool) -> Option<Vec<Row>>
     d = finish(d, sections);
     if d.valid { Some(d.rows) } else { None }
 }
+
+#[derive(Drop)]
+struct Escape {
+    text: Vec<u8>,
+    left: u8,
+    octal: u8,
+}
+
+fn decode(mut e: Escape, b: u8) -> Escape
+    ensures { result ≡ specs.decode e b }
+{
+    if e.left == 0 {
+        if b == 92 { e.left = 3; e.octal = 0; }
+        else { e.text.push(b); }
+    } else if e.left > 3 || e.octal > 31 || b < 48 || b > 55 || (e.left == 3 && b > 51) {
+        e.left = 4;
+    } else {
+        e.octal = e.octal * 8 + (b - 48);
+        e.left -= 1;
+        if e.left == 0 { e.text.push(e.octal); }
+    }
+    e
+}
+
+/// Decode an mtree token. A backslash must introduce exactly three octal digits.
+pub fn unescape(bytes: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.unescape bytes.now }
+{
+    let mut e = Escape { text: Vec::new(), left: 0, octal: 0 };
+    for &b in bytes {
+        e = decode(e, b);
+    }
+    if e.left == 0 { Some(e.text) } else { None }
+}

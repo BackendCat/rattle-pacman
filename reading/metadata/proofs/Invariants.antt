@@ -1,8 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use ◌≡◌
-from Rattle.metadata.crate.given use parse-given, relative-given, document-given
-from Rattle.metadata.specs use scan, initial, walk, read, blank
+from Rattle.metadata.crate.given use parse-given, relative-given, document-given, unescape-given
+from Rattle.metadata.specs use scan, initial, walk, read, blank, expand, plain
 from Rattle.metadata.types.Component use Empty
 
 abbrev pub parse {𝓁} : parse-given {𝓁, _}
@@ -18,4 +18,9 @@ relative = record {
 abbrev pub document {𝓁} : document-given {𝓁, _}
 document = record {
   loop-b = λ now. read now.d now.b-iterator now.sections ≡ read blank now.bytes.now now.sections;
+}
+
+abbrev pub unescape {𝓁} : unescape-given {𝓁, _}
+unescape = record {
+  loop-b = λ now. expand now.e now.b-iterator ≡ expand plain now.bytes.now;
 }

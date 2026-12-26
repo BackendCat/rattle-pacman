@@ -189,12 +189,22 @@ def repository(path: Path) -> dict[str, Package]:
     return _decode({d: (r["desc"], r.get("files", b""), False) for d, r in records.items()})
 
 
-def _plain(word):
-    if "\\" not in word:
-        return word
-    if re.search(r"\\(?![0-3][0-7]{2})", word):
-        raise ValueError("unsupported mtree escape")
-    return re.sub(rb"\\([0-3][0-7]{2})", lambda m: bytes([int(m[1], 8)]), word.encode()).decode()
+def _tokens(text):
+    # Batch only tokens containing a backslash, including /set link defaults.
+    tokens = set()
+    for line in BytesIO(text):
+        if line.startswith(b"#") or b"\\" not in line:
+            continue
+        for word in line.split():
+            if b"\\" in word and word.startswith((b"./", b"link=")):
+                tokens.add(word[2:] if word.startswith(b"./") else word[5:])
+    values = list(tokens)
+    result = {}
+    for key, value in zip(values, batch(b"E", values), strict=True):
+        if not value.startswith(b"+"):
+            raise ValueError("invalid mtree escape")
+        result[key.decode()] = value[1:].decode()
+    return result
 
 
 def mtree(raw: bytes) -> dict[str, Default]:
@@ -207,12 +217,19 @@ def mtree(raw: bytes) -> dict[str, Default]:
     if not engine.eof or engine.unused_data or len(text) > LIMIT or not text.startswith(b"#mtree\n"):
         raise ValueError("invalid, truncated or oversized mtree")
 
+    words_by_token = _tokens(text) if b"\\" in text else {}
+
+    def plain(word):
+        if "\\" in word and word not in words_by_token:
+            raise ValueError("invalid mtree token")
+        return words_by_token.get(word, word)
+
     common, found = {}, {}
     for raw_line in BytesIO(text):
         line = raw_line.decode().removesuffix("\n")
         if not line or line.startswith("#"):
             continue
-        name, *parts = line.split()
+        name, *parts = re.split(r"[ \t]+", line)
         if name == "/unset":
             for key in parts:
                 if key == "all":
@@ -233,7 +250,7 @@ def mtree(raw: bytes) -> dict[str, Default]:
             continue
         if not name.startswith("./"):
             raise ValueError("expected relative mtree entry")
-        path = _plain(name[2:])
+        path = plain(name[2:])
         if path in found or not path or "\n" in path:
             raise ValueError(f"invalid or duplicate mtree path {path!r}")
         words = common | attrs
@@ -245,7 +262,7 @@ def mtree(raw: bytes) -> dict[str, Default]:
                 raise ValueError(f"bad {key}")
         found[path] = Default(
             folder=kind == "dir",
-            link=_plain(words["link"]) if kind == "link" else None,
+            link=plain(words["link"]) if kind == "link" else None,
             sha256=words.get("sha256digest"),
             md5=words.get("md5digest"),
             size=int(words.get("size", -1)),
