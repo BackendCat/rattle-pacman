@@ -1,7 +1,6 @@
 //! Read-only sync decisions. IDs are stable positions in a single catalogue.
 //! Old records follow all repository records, even for same-name upgrades.
 use std::collections::{HashMap, HashSet};
-use verify::Old;
 use record::Record;
 use version::{Op, Relation, Sign, compare, relation, satisfies};
 
@@ -319,19 +318,19 @@ impl Selection {
             graph.insert(id, needs);
         }
         let (install, cycles) = order(&self.ids, &edges, &mut graph);
-        let entries: Vec<_> = kept.iter().chain(&install).map(|&id| {
+        let before = (db.base..pkgs.len()).map(|id| {
+            verify::entry(id, false, &pkgs[id].row, Vec::new())
+        }).collect();
+        let entries = install.iter().map(|&id| {
             let paths = graph.remove(&id).unwrap().into_iter().map(|(_, path)| path).collect();
-            verify::entry(id, id < db.base, &pkgs[id].row, paths)
+            verify::entry(id, true, &pkgs[id].row, paths)
         }).collect();
-        let old: Vec<_> = remove.iter().map(|&id| Old {
-            id, name: pkgs[id].row.name.clone(), version: pkgs[id].row.version.clone(),
-        }).collect();
-        if !verify::approve(&entries, &old) {
-            for e in &entries {
-                for r in &pkgs[e.id].conflicts {
+        if !verify::transaction(before, entries, &remove) {
+            for &id in kept.iter().chain(&install) {
+                for r in &pkgs[id].conflicts {
                     for k in final_index.matching(pkgs, r) {
-                        if k != e.id {
-                            return Err(format!("conflict between {} and {}", pkgs[e.id].name(),
+                        if k != id {
+                            return Err(format!("conflict between {} and {}", pkgs[id].name(),
                                                pkgs[k].name()));
                         }
                     }

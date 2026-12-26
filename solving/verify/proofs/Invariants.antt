@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 use Rattle.verify.specs as s
-from Rattle.verify.crate.given use copy_many-given, collect-given, catalogue-given, providers-given, needs-given,
+from Rattle.verify.crate.given use member-given, unique-given, split-given, join-given, copy_many-given, collect-given, catalogue-given, providers-given, needs-given,
   blocked-given, conflict-given, replaces-given, outgoing-given, project-given, retired-given
 from RattleGenerated.Prelude use ◌≡◌, [], ◌++◌
 
@@ -50,4 +50,22 @@ retired = record {
 abbrev pub copy_many {𝓁} : copy_many-given {𝓁, _}
 copy_many = record {
   loop-item = λ n. n.out ++ n.item-iterator ≡ n.rows.now;
+}
+
+abbrev pub member {𝓁} : member-given {𝓁, _}
+member = record {
+  loop-id = λ n. s.member n.id-iterator n.key ≡ s.member n.ids.now n.key;
+}
+abbrev pub unique {𝓁} : unique-given {𝓁, _}
+unique = record {
+  loop-id = λ n. s.unique n.seen n.id-iterator ≡ s.unique [] n.ids.now;
+}
+abbrev pub split {𝓁} : split-given {𝓁, _}
+split = record {
+  loop-item = λ n. (n.kept ++ s.kept n.remove.now n.item-iterator ≡ s.kept n.remove.now n.args.before)
+    × (n.old ++ s.removed n.remove.now n.item-iterator ≡ s.removed n.remove.now n.args.before);
+}
+abbrev pub join {𝓁} : join-given {𝓁, _}
+join = record {
+  loop-item = λ n. n.kept ++ s.incoming n.item-iterator ≡ n.args.kept ++ s.incoming n.args.install;
 }

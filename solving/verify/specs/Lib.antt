@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use
   Bool, List, Option, Some, None, [], cond, eqb, false, true, ℕ, not, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, refl
 from Rattle.verify.types use Entry, Old, Offer
 from Rattle.check.types use Need, Node
-from Rattle.check.specs use valid
+pub from Rattle.check.specs use valid, member
 from Rattle.record.types use Record
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Rattle.version.types use Op, Relation
@@ -102,3 +102,44 @@ approve rows old = valid (project rows (catalogue rows) old) (retired old)
 
 abbrev pub entry : ℕ → Bool → Record → List (List ℕ) → Entry
 entry k inc r ps = record { id = k; incoming = inc; row = r; paths = ps }
+
+abbrev pub unique : List ℕ → List ℕ → Bool
+unique _ [] = true
+unique seen (i ∷ is) = not (member seen i) && unique (seen ++ [ i ]) is
+
+abbrev pub kept : List ℕ → List Entry → List Entry
+kept _ [] = []
+kept ids (e ∷ es) =
+  cond (member ids e.id) [] [ record e { incoming = false } ] ++ kept ids es
+
+abbrev pub removed : List ℕ → List Entry → List Old
+removed _ [] = []
+removed ids (e ∷ es) =
+  cond (member ids e.id) [ record { id = e.id; name = e.row.name; version = e.row.version } ] []
+  ++ removed ids es
+
+abbrev pub incoming : List Entry → List Entry
+incoming [] = []
+incoming (e ∷ es) = record e { incoming = true } ∷ incoming es
+
+abbrev pub transaction : List Entry → List Entry → List ℕ → Bool
+transaction before install remove =
+  let old = removed remove before in
+  unique [] remove && list_eq eqb (retired old) remove &&
+  approve (kept remove before ++ incoming install) old
+
+-- Non-vacuity for any single package without dependencies or conflicts.
+abbrev pub simple : ℕ → Bytes → Bytes → Entry
+simple k name ver = entry k true (record {
+  name = name; version = ver; arch = []; provides = []; depends = []; optdepends = [];
+  conflicts = []; replaces = []; groups = []; backup = []; size = []; sha256 = []; filename = [];
+}) []
+
+single-ok : (k : ℕ) → (name ver : Bytes) → transaction [] [ simple k name ver ] [] ≡ true
+single-ok k name ver = refl
+
+no-eviction : transaction [ simple 0 [ 97 ] [ 49 ] ] [ simple 1 [ 98 ] [ 49 ] ] [ 0 ] ≡ false
+no-eviction = refl
+
+same-name-upgrade : transaction [ simple 0 [ 97 ] [ 49 ] ] [ simple 1 [ 97 ] [ 50 ] ] [ 0 ] ≡ true
+same-name-upgrade = refl

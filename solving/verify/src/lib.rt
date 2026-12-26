@@ -198,3 +198,60 @@ pub fn entry(id: usize, incoming: bool, r: &Record, paths: Vec<Vec<usize>>) -> E
     };
     Entry { id, incoming, row, paths }
 }
+
+fn member(ids: &[usize], key: usize) -> bool
+    ensures { result ≡ specs.member ids.now key }
+{
+    for &id in ids {
+        if id == key { return true; }
+    }
+    false
+}
+
+fn unique(ids: &[usize]) -> bool
+    ensures { result ≡ specs.unique [] ids.now }
+{
+    let mut seen = Vec::new();
+    for &id in ids {
+        if member(&seen, id) { return false; }
+        seen.push(id);
+    }
+    true
+}
+
+fn split(before: Vec<Entry>, remove: &[usize]) -> (Vec<Entry>, Vec<Old>)
+    ensures { result ≡ (specs.kept remove.now before, specs.removed remove.now before) }
+{
+    let mut kept = Vec::new();
+    let mut old = Vec::new();
+    for mut item in before {
+        if member(remove, item.id) {
+            old.push(Old { id: item.id, name: item.row.name, version: item.row.version });
+        } else {
+            item.incoming = false;
+            kept.push(item);
+        }
+    }
+    (kept, old)
+}
+
+fn join(mut kept: Vec<Entry>, install: Vec<Entry>) -> Vec<Entry>
+    ensures { result ≡ kept ++ specs.incoming install }
+{
+    for mut item in install {
+        item.incoming = true;
+        kept.push(item);
+    }
+    kept
+}
+
+/// The caller supplies the complete original state and the ordered changes.
+/// A removal must identify exactly one original record. No retained row can
+/// disappear during validation. Removed IDs follow original database order.
+pub fn transaction(before: Vec<Entry>, install: Vec<Entry>, remove: &[usize]) -> bool
+    ensures { result ≡ specs.transaction before install remove.now }
+{
+    let (kept, old) = split(before, remove);
+    if !unique(remove) || retired(&old).as_slice() != remove { return false; }
+    approve(&join(kept, install), &old)
+}
