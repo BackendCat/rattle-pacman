@@ -1,0 +1,64 @@
+//! Batch adapter. Each request and response ends in NUL. No field may contain NUL.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use std::io::{BufWriter, Read, Write};
+use version::{Op, Sign};
+
+fn operator(op: Op) -> &'static str {
+    match op {
+        Op::Any => "",
+        Op::Lt => "<",
+        Op::Le => "<=",
+        Op::Eq => "=",
+        Op::Ge => ">=",
+        Op::Gt => ">",
+        Op::Invalid => "!",
+    }
+}
+
+fn main() {
+    let mut input = Vec::new();
+    std::io::stdin().read_to_end(&mut input).unwrap();
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    for frame in input.split(|&b| b == 0) {
+        if frame.is_empty() { continue; }
+        let Some((&command, data)) = frame.split_first() else { return; };
+        let mut words = data.split(|&b| b == b'\t');
+        match command {
+            b'C' => {
+                let a = words.next().unwrap();
+                let b = words.next().unwrap();
+                let sign = match version::compare(a, b) {
+                    Sign::Less => "-1",
+                    Sign::Equal => "0",
+                    Sign::Greater => "1",
+                };
+                out.write_all(sign.as_bytes()).unwrap();
+            }
+            b'S' => {
+                match version::relation(words.next().unwrap()) {
+                    None => out.write_all(b"!").unwrap(),
+                    Some(r) => {
+                        let name = words.next().unwrap();
+                        let yes = version::satisfies(&r, name, words.next());
+                        out.write_all(if yes { b"1" } else { b"0" }).unwrap();
+                    }
+                }
+            }
+            b'R' => {
+                match version::relation(data) {
+                    None => out.write_all(b"!").unwrap(),
+                    Some(r) => {
+                        out.write_all(&r.name).unwrap();
+                        write!(out, "\t{}\t", operator(r.op)).unwrap();
+                        out.write_all(&r.version).unwrap();
+                    }
+                }
+            }
+            _ => return,
+        }
+        out.write_all(&[0]).unwrap();
+    }
+    out.flush().unwrap();
+}
