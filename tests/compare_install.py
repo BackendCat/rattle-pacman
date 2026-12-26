@@ -76,6 +76,10 @@ def main():
     if placed.returncode not in (0, 2):
         raise SystemExit("placement failed")
     print(f"Placement status {placed.returncode}")
+    if args.interrupt:
+        repeated = subprocess.run([CLI, "install-empty", *install], timeout=600)
+        if repeated.returncode != placed.returncode:
+            raise AssertionError("lost completion status on a second --resume")
     query = subprocess.check_output([*oracle, "-Q"], timeout=120)
     planned = b"".join(sorted(plan, key=lambda line: line.split(b" ", 1)[0]))
     if query != planned or query != subprocess.check_output([CLI, "--root", root, "-Q"], timeout=120):

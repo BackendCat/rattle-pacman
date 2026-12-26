@@ -92,7 +92,7 @@ def install_empty(plan, destination, folder, keyring, *, resume=False):
         archives = [_stage(p, folder, stage, keyring.resolve(strict=True)) for p in plan.install]
         result = None
         if resume:
-            result = recover_empty(root, archives, dependencies=plan.dependencies)
+            result = recover_empty(root, archives, dependencies=plan.dependencies, check_complete=True)
         if result is None:
             result = apply(root, archives, dependencies=plan.dependencies, require_empty=True)
     for message in result.messages:

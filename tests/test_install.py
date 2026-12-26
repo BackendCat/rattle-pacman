@@ -78,7 +78,7 @@ class Offline(unittest.TestCase):
                                                self.keyring, resume=True)
                 self.assertEqual(2, status)
             retry()
-            recover.assert_called_once_with(self.directory, [pair], dependencies=())
+            recover.assert_called_once_with(self.directory, [pair], dependencies=(), check_complete=True)
             apply.assert_not_called()
             recover.return_value = None
             retry()
