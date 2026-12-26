@@ -50,6 +50,7 @@ git -C .cache/upstream checkout --detach 3237c1496bb7566637d2bacf51c67d8c984d4e5
 If that exact toolchain is already built, link its checkout at `.cache/upstream` instead.
 It must contain `antt/`, `x86-model/` and `rattle/build/rattle`.
 Then build the three executables, run the local tests and try the [example](#example).
+The default build checks the Rattle library proofs.
 
 ```sh
 ./tools/build.sh
@@ -67,9 +68,9 @@ Queries and plans print to standard output without changing the image.
 | Arguments | Result |
 | --- | --- |
 | `--root DIR -Q` | Installed names and versions |
-| `--root DIR -Qi NAME` | Metadata, requirements and users |
+| `--root DIR -Qi NAME` | Metadata, requirements and dependent packages |
 | `--root DIR -Ql NAME` | File list |
-| `--root DIR -Qo PATH` | Owners of a path under DIR |
+| `--root DIR -Qo PATH` | Owners of a path including the DIR prefix |
 | `--root DIR -Qk` | Presence and directory checks |
 | `-Qip ARCHIVE` | Package metadata. Use `-Qlp` for files |
 | `--repo core=core.db -Si NAME` | Repository record. Use `-Ss TERM` to search |

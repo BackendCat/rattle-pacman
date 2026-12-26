@@ -1,7 +1,7 @@
 """Compare a built CLI with pacman from a trusted x86-64 Arch bootstrap.
 
 Run as an unprivileged user in a disposable environment. This executes the
-loader and pacman from the supplied tree. No pacman configuration is needed.
+loader and pacman from the supplied bootstrap. No pacman configuration is needed.
 """
 
 import argparse
@@ -67,16 +67,19 @@ def compare_records(db, checkout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="unpacked Arch bootstrap root")
+    parser.add_argument("--bootstrap", type=Path,
+                        help="run pacman from this trusted bootstrap when root is a new image")
     parser.add_argument("--cli", type=Path,
                         default=Path(__file__).resolve().parents[1] / "rattle-pacman")
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
-    if root == Path("/") or os.geteuid() == 0:
+    arch = args.bootstrap.resolve(strict=True) if args.bootstrap else root
+    if Path("/") in (root, arch) or os.geteuid() == 0:
         parser.error("use an unpacked bootstrap as an unprivileged user")
 
-    lib = root / "usr/lib"
+    lib = arch / "usr/lib"
     reference = [lib / "ld-linux-x86-64.so.2", "--library-path", lib,
-                 root / "usr/bin/pacman", "--config", "/dev/null"]
+                 arch / "usr/bin/pacman", "--config", "/dev/null"]
     candidate = [args.cli.resolve(strict=True)]
     env = {"LC_ALL": "C", "TZ": "UTC", "PATH": "/usr/bin:/bin"}
 

@@ -72,13 +72,18 @@ def main():
     if args.interrupt:
         stop_after_publish(install)
         install.append("--resume")
-    placed = subprocess.run([CLI, "install-empty", *install], timeout=600)
-    if placed.returncode not in (0, 2):
-        raise SystemExit("placement failed")
-    print(f"Placement status {placed.returncode}")
+    def run_install(action):
+        result = subprocess.run([CLI, "install-empty", *install], stdout=subprocess.PIPE, timeout=600)
+        expected = f"{action} {len(plan)} packages in {root}\n".encode()
+        if result.returncode not in (0, 2) or result.stdout != expected:
+            raise AssertionError(f"expected {action}, got {result.returncode} {result.stdout!r}")
+        print(result.stdout.decode(), end="")
+        return result.returncode
+
+    status = run_install("Resumed placement of" if args.interrupt else "Placed")
+    print(f"Placement status {status}")
     if args.interrupt:
-        repeated = subprocess.run([CLI, "install-empty", *install], timeout=600)
-        if repeated.returncode != placed.returncode:
+        if run_install("Verified completed placement of") != status:
             raise AssertionError("lost completion status on a second --resume")
     query = subprocess.check_output([*oracle, "-Q"], timeout=120)
     planned = b"".join(sorted(plan, key=lambda line: line.split(b" ", 1)[0]))
