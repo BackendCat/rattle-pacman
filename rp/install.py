@@ -83,7 +83,11 @@ def install_empty(plan, destination, folder, keyring, *, resume=False):
     if root.is_symlink() or not root.is_dir() or root.samefile("/"):
         raise ValueError("give an existing private destination directory")
     if not resume and any(root.iterdir()):
-        raise ValueError("give an existing, empty, private destination directory")
+        raise ValueError(
+            "destination is not empty. Preserve its contents. For your own interrupted install "
+            "in this private directory, retry with --resume and the original inputs. "
+            "Otherwise use a new empty directory."
+        )
     if not plan.install or plan.remove:
         raise ValueError("expected a nonempty install plan without removals")
     if not keyring.is_file() or not keyring.stat().st_size:

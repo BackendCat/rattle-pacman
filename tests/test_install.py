@@ -53,7 +53,7 @@ class Offline(unittest.TestCase):
     def test_occupied(self):
         marker = self.directory / "present"
         marker.touch()
-        with self.assertRaisesRegex(ValueError, "empty"):
+        with self.assertRaisesRegex(ValueError, "Preserve.*--resume.*original inputs"):
             install.install_empty(self.plan, self.directory, self.base, self.keyring)
         self.assertTrue(marker.exists())
 
