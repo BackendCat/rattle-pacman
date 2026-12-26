@@ -96,8 +96,10 @@ def _validate(packages):
                 raise ValueError(f"empty or duplicate file name {entry!r}")
             names.add(name)
         for path in p.backup:
-            if path not in names:
-                raise ValueError(f"backup path absent from file list {path!r}")
+            # Some packages declare backups for files absent from the archive.
+            if not path or "\n" in path:
+                raise ValueError("empty or multiline backup path")
+            names.add(path)
         if names:
             paths.append("\n".join(names).encode())
     if any(value != b"1" for value in batch(b"P", paths)):
