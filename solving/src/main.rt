@@ -1,0 +1,82 @@
+//! Private transport. Load repositories once. Each Q closes one independent
+//! batch of local records. No file access in the planner.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod decision;
+use decision::{Catalog, Package, Plan, Request};
+use record::Record;
+use std::io::{BufWriter, Write};
+
+fn values(s: &str) -> Vec<Vec<u8>> {
+    s.split_whitespace().map(|v| v.as_bytes().to_vec()).collect()
+}
+
+fn package(f: &[&str]) -> Result<Package, String> {
+    assert_eq!(f.len(), 9);
+    Package::new(f[1].into(), Record {
+        name: f[2].as_bytes().to_vec(), version: f[3].as_bytes().to_vec(),
+        provides: values(f[4]), depends: values(f[5]), conflicts: values(f[6]),
+        replaces: values(f[7]), groups: values(f[8]), arch: Vec::new(),
+        optdepends: Vec::new(), backup: Vec::new(), size: Vec::new(),
+        sha256: Vec::new(), filename: Vec::new(),
+    })
+}
+
+fn list(ids: &[usize]) -> String {
+    ids.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")
+}
+
+fn output(plan: Plan) -> String {
+    let cycles: Vec<_> = plan.cycles.iter().map(|c| list(c)).collect();
+    format!("OK\t{}\t{}\t{}\t{}", list(&plan.install), list(&plan.remove),
+            cycles.join(","), list(&plan.explicit))
+}
+
+fn main() {
+    let mut sync = Vec::new();
+    let mut catalog = None;
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    let mut error = None;
+    for line in std::io::stdin().lines() {
+        let line = line.unwrap();
+        let f: Vec<_> = line.split('\t').collect();
+        match f[0] {
+            "S" => {
+                assert!(catalog.is_none());
+                match package(&f) {
+                    Ok(p) => sync.push(p),
+                    Err(e) => { println!("INVALID\t{}", e); return; }
+                }
+            }
+            "." => {
+                assert!(catalog.is_none());
+                catalog = Some(Catalog::new(std::mem::take(&mut sync)));
+            }
+            "L" => match package(&f) {
+                Ok(p) => catalog.as_mut().unwrap().packages.push(p),
+                Err(e) => error = Some(e),
+            },
+            "Q" => {
+                assert_eq!(f.len(), 5);
+                let db = catalog.as_mut().unwrap();
+                let request = Request {
+                    targets: f[4].split_whitespace().map(String::from).collect(),
+                    upgrade: f[1].contains('u'), strict: f[1].contains('s'),
+                    needed: f[1].contains('n'), ignore: values(f[2]), ignore_groups: values(f[3]),
+                };
+                let result = match error.take() {
+                    Some(e) => Err(e),
+                    None => db.solve(&request),
+                };
+                match result {
+                    Ok(plan) => writeln!(out, "{}", output(plan)).unwrap(),
+                    Err(e) => writeln!(out, "NO\t{}", e).unwrap(),
+                }
+                db.packages.truncate(db.base);
+            }
+            _ => panic!("unknown request"),
+        }
+    }
+    out.flush().unwrap();
+}
