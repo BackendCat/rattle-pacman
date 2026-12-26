@@ -2,8 +2,8 @@
 import hashlib
 import json
 
-from .common import Refusal, Result, payload, require
-from .journal import publish, resume
+from .common import LOG, STAGE, Refusal, Result, payload, require
+from .journal import publish, result, resume
 from .validate import EmptyInstall
 from .plan import prepare
 from .root import locked
@@ -22,12 +22,15 @@ def _identity(archives, options):
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
-def recover_empty(root, archives, *, dependencies=()):
+def recover_empty(root, archives, *, dependencies=(), check_complete=False):
     """Recheck an interrupted empty install against reauthenticated archives."""
     archives = [(path, digest.lower()) for path, digest in archives]
     options = (set(), set(dependencies), set(), set())
     with locked(root) as tree:
-        return resume(tree, _identity(archives, options), EmptyInstall(tree, archives, options))
+        validate = EmptyInstall(tree, archives, options)
+        if check_complete and not tree.stat(LOG) and not tree.stat(STAGE) and tree.names(""):
+            return result(validate.complete())
+        return resume(tree, _identity(archives, options), validate)
 
 
 def apply(root, archives, *, remove=(), dependencies=(), no_upgrade=(), no_extract=(),

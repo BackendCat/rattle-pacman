@@ -278,6 +278,10 @@ def resume(root, request=None, validate=None):
     os.fsync(root.fd)
     os.unlink(LOG, dir_fd=root.fd)
     os.fsync(root.fd)
+    return result(messages)
+
+
+def result(messages):
     if messages:
         return Result(2, ("Installation unfinished. Some actions were skipped.", *sorted(messages)))
     return Result(0, ())

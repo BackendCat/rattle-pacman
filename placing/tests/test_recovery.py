@@ -66,6 +66,19 @@ class Recovery(unittest.TestCase):
         self.assertEqual([], list(self.root.iterdir()))
         self.check(apply(self.root, self.pkgs, require_empty=True))
 
+    def test_lost_final_status(self):
+        expected = apply(self.root, self.pkgs, require_empty=True)
+        self.assertIsNone(recover_empty(self.root, self.pkgs))
+        with untouched(self.base):
+            actual = recover_empty(self.root, self.pkgs, check_complete=True)
+        self.assertEqual(expected, actual)
+        self.deny(recover_empty, self.pkgs, dependencies=["sample"], check_complete=True)
+        (self.root / "extra").touch()
+        self.deny(recover_empty, self.pkgs, check_complete=True)
+        (self.root / "extra").unlink()
+        (self.root / "s").write_text("edit")
+        self.deny(recover_empty, self.pkgs, check_complete=True)
+
     def test_bad_request(self):
         self.commit()
         self.deny(apply, self.pkgs, require_empty=True)
