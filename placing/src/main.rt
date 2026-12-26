@@ -1,0 +1,42 @@
+//! Internal batch protocol. A final dot distinguishes a complete reply from EOF.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use std::io::{BufWriter, Write};
+use files::{Item, Policy, Family};
+
+fn item(w: &[usize]) -> Item {
+    Item { owner: w[0], step: w[1], backup: w[2] != 0, digest: w[3] }
+}
+
+fn main() {
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    let mut ended = false;
+    for line in std::io::stdin().lines() {
+        let line = line.unwrap();
+        assert!(!ended);
+        if line == "." {
+            ended = true;
+            continue;
+        }
+        let (op, args) = line.split_once(' ').unwrap();
+        let w: Vec<usize> = args.split(' ').map(|n| n.parse().unwrap()).collect();
+        match op {
+            "log" if w.len() == 3 => writeln!(out, "{:?}", restart::next(w[0]!=0,w[1]!=0,w[2]!=0)).unwrap(),
+            "slot" if w.len() == 2 => writeln!(out, "{:?}", restart::slot(w[0]!=0,w[1]!=0)).unwrap(),
+            "file" if w.len() == 13 => {
+                let a = item(&w[..4]);
+                let b = item(&w[4..8]);
+                let p = Policy { hold: w[8]!=0, skip: w[9]!=0 };
+                let d = Family { active: w[10], pending: w[11], saved: w[12], rotated: 0,
+                    pending_default: 0, saved_default: 0 };
+                let f = files::rule(a, b, p, Some(d)).expect("missing observation");
+                writeln!(out, "{} {} {} {}", f.active, f.pending, f.saved, f.rotated).unwrap();
+            }
+            _ => panic!("unknown observation"),
+        }
+    }
+    assert!(ended);
+    writeln!(out, ".").unwrap();
+    out.flush().unwrap();
+}

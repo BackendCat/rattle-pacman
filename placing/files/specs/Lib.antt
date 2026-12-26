@@ -1,0 +1,89 @@
+from std.Path use refl
+from RattleGenerated.Prelude use
+  Bool, Option, None, Some, cond, false, true, not, eqb, ltb, ℕ, ◌&&◌, ◌||◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.files.types use Item, Policy, Family, Change
+
+-- Zero denotes absence. Nonzero identifiers stand for equal bytes or
+-- equal owners. Step zero on an old item denotes separate removal.
+abbrev pub handoff : Item → Item → Bool
+handoff a b = ltb 0 a.step && ltb 0 b.owner && not (eqb a.owner b.owner)
+
+abbrev pub early : Item → Item → Policy → Bool
+early a b p = ltb 0 a.owner && not p.hold && not (handoff a b)
+  && not (eqb a.owner b.owner && b.backup)
+
+abbrev pub late : Item → Item → Policy → Family → Bool
+late a b p d = handoff a b && not p.hold && eqb d.active 0 && ltb b.step a.step
+
+abbrev pub remove : Item → Family → Family
+remove a d =
+  cond (a.backup && ltb 0 d.active && not (eqb a.digest d.active))
+    (record d { active = 0; saved = d.active; rotated = d.saved })
+    (record d { active = 0 })
+
+abbrev pub backup : Item → Item → Family → Family
+backup a b d =
+  let known = eqb a.owner b.owner && a.backup in
+  cond (eqb d.active b.digest || (known && eqb d.active a.digest))
+    (record d { active = b.digest; pending = 0 })
+    (cond (known && eqb a.digest b.digest && eqb d.pending 0)
+      d (record d { pending = b.digest }))
+
+abbrev pub extract : Item → Item → Policy → Family → Family
+extract a b p d =
+  cond (eqb b.owner 0 || p.skip) d
+    (cond (eqb d.active 0) (record d { active = b.digest })
+      (cond p.hold (record d { pending = b.digest })
+        (cond b.backup (backup a b d) (record d { active = b.digest }))))
+
+abbrev pub finish : Item → Item → Policy → Family → Family
+finish a b p d =
+  let before = cond (early a b p) (remove a d) d in
+  let after = extract a b p before in
+  cond (late a b p d) (remove a after) after
+
+abbrev pub unknown : Item → Item → Family → Bool
+unknown a b d = (ltb 0 a.owner && eqb a.digest 0 && (a.backup || ltb 0 d.active))
+  || (ltb 0 b.owner && eqb b.digest 0)
+
+abbrev pub rule : Item → Item → Policy → Option Family → Option Family
+rule _ _ _ None = None
+rule a b p (Some d) = cond (unknown a b d) None (Some (finish a b p d))
+
+abbrev pub lost : ℕ → Item → Item → Family → Bool
+lost x a b f = not (eqb x 0 || eqb x a.digest || eqb x b.digest
+  || eqb x f.pending_default || eqb x f.saved_default
+  || eqb x f.active || eqb x f.pending || eqb x f.saved || eqb x f.rotated)
+
+abbrev pub Private : ℕ → Item → Item → Family → Type 0
+Private x a b f = (x ≢ 0) × (x ≢ a.digest) × (x ≢ b.digest)
+  × (x ≢ f.pending_default) × (x ≢ f.saved_default)
+
+abbrev pub Present : ℕ → Family → Type 0
+Present x f = (x ≡ f.active) ⊎ (x ≡ f.pending) ⊎ (x ≡ f.saved) ⊎ (x ≡ f.rotated)
+
+abbrev pub Safe : ℕ → Item → Item → Family → Type 0
+Safe x a b f = Private x a b f → Present x f
+
+abbrev pub Loss : ℕ → Item → Item → Family → Type 0
+Loss x a b f = Private x a b f × (Present x f → ⊥)
+
+
+abbrev pub report : Item → Item → Family → Family → Change
+report a b d f = record {
+  before = d; after = f;
+  active_lost = lost d.active a b f;
+  pending_lost = lost d.pending a b f;
+  saved_lost = lost d.saved a b f;
+}
+
+abbrev pub judge : Item → Item → Policy → Option Family → Option Change
+judge _ _ _ None = None
+judge a b p (Some d) = cond (unknown a b d) None (Some (report a b d (finish a b p d)))
+
+abbrev pub Correct : Bool → ℕ → Item → Item → Family → Type 0
+Correct flag x a b f = (flag ≡ false → Safe x a b f) × (flag ≡ true → Loss x a b f)
+
+-- Replacing the pending file loses an edit only if no copy remains.
+lost-pending : (report (record { owner = 1; step = 1; backup = true; digest = 2 }) (record { owner = 1; step = 2; backup = true; digest = 3 }) (record { active = 4; pending = 5; saved = 0; rotated = 0; pending_default = 0; saved_default = 0 }) (record { active = 4; pending = 3; saved = 0; rotated = 0; pending_default = 0; saved_default = 0 })).pending_lost ≡ true
+lost-pending = refl

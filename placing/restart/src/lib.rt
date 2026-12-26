@@ -1,0 +1,37 @@
+//! Observations are made while holding the root lock.
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy, Debug)]
+pub enum Action { Stop, Idle, Discard, Replay, Retire }
+
+/// A valid log must also be present. Reject inconsistent evidence.
+pub fn next(log: bool, valid: bool, stage: bool) -> Action
+    ensures { result ≡ specs.next log valid stage }
+{
+    if log != valid {
+        Action::Stop
+    } else if log {
+        if stage { Action::Replay } else { Action::Retire }
+    } else if stage {
+        Action::Discard
+    } else {
+        Action::Idle
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Slot { Stop, Move, Done }
+
+/// The staged inode must have exactly one of its two names.
+pub fn slot(source: bool, destination: bool) -> Slot
+    ensures { result ≡ specs.slot source destination }
+{
+    if source == destination {
+        Slot::Stop
+    } else if source {
+        Slot::Move
+    } else {
+        Slot::Done
+    }
+}

@@ -1,0 +1,65 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from RattleGenerated.Prelude use ℕ, true, false, ◌≡◌, ◌≢◌
+from Rattle.files.types use Item, Family
+from Rattle.files.specs use lost, Safe, Loss
+
+from Rattle.files.types use Policy, Change
+from Rattle.files.specs use Correct, judge, finish, report, unknown, early, late, remove, extract
+from RattleGenerated.Prelude use Some, None, Option, Bool, refl, cond
+from std.Path use ◌∙◌
+
+pub safe : (x : ℕ) (a b : Item) (f : Family) → lost x a b f ≡ false → Safe x a b f
+safe x a b f quiet own = grind (own.0, own.1, own.2, own.3, own.4)
+
+pub warning : (x : ℕ) (a b : Item) (f : Family) → lost x a b f ≡ true → Loss x a b f
+warning x a b f warned = ((λ h. grind, λ h. grind, λ h. grind, λ h. grind, λ h. grind), λ h. grind)
+
+pub accurate : (a b : Item) (d f : Family) →
+  Correct (report a b d f).active_lost d.active a b f ×
+  Correct (report a b d f).pending_lost d.pending a b f ×
+  Correct (report a b d f).saved_lost d.saved a b f
+accurate a b d f =
+  ((safe d.active a b f, warning d.active a b f),
+   (safe d.pending a b f, warning d.pending a b f),
+   (safe d.saved a b f, warning d.saved a b f))
+
+pub judged : (a b : Item) (p : Policy) (disk : Option Family) (c : Change)
+  → judge a b p disk ≡ Some c →
+  (disk ≡ Some c.before) × (c.after ≡ finish a b p c.before) ×
+  Correct c.active_lost c.before.active a b c.after ×
+  Correct c.pending_lost c.before.pending a b c.after ×
+  Correct c.saved_lost c.before.saved a b c.after
+judged a b p None c ok = absurd (grind only ok)
+judged a b p (Some d) c ok =
+  let same : c ≡ report a b d (finish a b p d) = grind only ok in
+  let h = accurate a b d (finish a b p d) in
+  rw same (refl, refl, h.0, h.1, h.2)
+
+-- What holds without a look at the disk. If a file belongs to the same package
+-- before and after the upgrade, and is a backup in both, an edit stays under its
+-- own name, whatever the policy is and whatever lies beside it.
+pub backup_stays : (a b : Item) (p : Policy) (d : Family)
+  → a.owner ≡ b.owner → a.backup ≡ true → b.backup ≡ true
+  → d.active ≢ 0 → d.active ≢ a.digest → d.active ≢ b.digest
+  → (finish a b p d).active ≡ d.active
+backup_stays a b p d same old new there own other = grind (same, old, new, there, own, other)
+
+abbrev pub SameDefaults : Family → Family → Type 0
+SameDefaults x y = (x.pending_default ≡ y.pending_default) × (x.saved_default ≡ y.saved_default)
+
+removing : (a : Item) (d : Family) (take_step : Bool) → SameDefaults (cond take_step (remove a d) d) d
+removing a d take_step = (grind, grind)
+
+installing : (a b : Item) (p : Policy) (d : Family) → SameDefaults (extract a b p d) d
+installing a b p d = (grind, grind)
+
+pub defaults_unchanged : (a b : Item) (p : Policy) (d : Family) → SameDefaults (finish a b p d) d
+defaults_unchanged a b p d =
+  let before = cond (early a b p) (remove a d) d in
+  let x = removing a d (early a b p) in
+  let y = installing a b p before in
+  let z = removing a (extract a b p before) (late a b p d) in
+  (z.0 ∙ y.0 ∙ x.0, z.1 ∙ y.1 ∙ x.1)

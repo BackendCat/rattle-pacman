@@ -1,0 +1,142 @@
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy)]
+pub struct Item {
+    pub owner: usize,
+    pub step: usize,
+    pub backup: bool,
+    pub digest: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Policy {
+    pub hold: bool,
+    pub skip: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Family {
+    pub active: usize,
+    pub pending: usize,
+    pub saved: usize,
+    pub rotated: usize,
+    pub pending_default: usize,
+    pub saved_default: usize,
+}
+
+pub fn rule(a: Item, b: Item, p: Policy, disk: Option<Family>) -> Option<Family>
+    ensures { result ≡ specs.rule a b p disk }
+{
+    match disk {
+        None => None,
+        Some(d) => {
+            if unknown(a, b, d) {
+                return None;
+            }
+            Some(finish(a, b, p, d))
+        }
+    }
+}
+
+fn unknown(a: Item, b: Item, d: Family) -> bool
+    ensures { result ≡ specs.unknown a b d }
+{
+    (a.owner > 0 && a.digest == 0 && (a.backup || d.active > 0)) || (b.owner > 0 && b.digest == 0)
+}
+
+fn handoff(a: Item, b: Item) -> bool
+    ensures { result ≡ specs.handoff a b }
+{
+    a.step > 0 && b.owner > 0 && a.owner != b.owner
+}
+
+fn early(a: Item, b: Item, p: Policy) -> bool
+    ensures { result ≡ specs.early a b p }
+{
+    a.owner > 0 && !p.hold && !handoff(a, b) && !(a.owner == b.owner && b.backup)
+}
+
+fn late(a: Item, b: Item, p: Policy, d: Family) -> bool
+    ensures { result ≡ specs.late a b p d }
+{
+    handoff(a, b) && !p.hold && d.active == 0 && b.step < a.step
+}
+
+fn finish(a: Item, b: Item, p: Policy, d: Family) -> Family
+    ensures { result ≡ specs.finish a b p d }
+{
+    let before = if early(a, b, p) { remove(a, d) } else { d };
+    let after = extract(a, b, p, before);
+    if late(a, b, p, d) { remove(a, after) } else { after }
+}
+
+fn remove(a: Item, d: Family) -> Family
+    ensures { result ≡ specs.remove a d }
+{
+    if a.backup && d.active > 0 && a.digest != d.active {
+        Family { active: 0, saved: d.active, rotated: d.saved, ..d }
+    } else {
+        Family { active: 0, ..d }
+    }
+}
+
+fn extract(a: Item, b: Item, p: Policy, d: Family) -> Family
+    ensures { result ≡ specs.extract a b p d }
+{
+    if b.owner == 0 || p.skip {
+        return d;
+    }
+    if d.active == 0 {
+        return Family { active: b.digest, ..d };
+    }
+    if p.hold {
+        return Family { pending: b.digest, ..d };
+    }
+    if b.backup { backup(a, b, d) } else { Family { active: b.digest, ..d } }
+}
+
+fn backup(a: Item, b: Item, d: Family) -> Family
+    ensures { result ≡ specs.backup a b d }
+{
+    let known = a.owner == b.owner && a.backup;
+    if d.active == b.digest || (known && d.active == a.digest) {
+        return Family { active: b.digest, pending: 0, ..d };
+    }
+    if known && a.digest == b.digest && d.pending == 0 {
+        return d;
+    }
+    Family { pending: b.digest, ..d }
+}
+
+pub fn lost(x: usize, a: Item, b: Item, f: Family) -> bool
+    ensures { result ≡ specs.lost x a b f }
+{
+    !(x == 0 || x == a.digest || x == b.digest || x == f.pending_default
+        || x == f.saved_default || x == f.active
+        || x == f.pending || x == f.saved || x == f.rotated)
+}
+
+#[derive(Clone, Copy)]
+pub struct Change {
+    pub before: Family,
+    pub after: Family,
+    pub active_lost: bool,
+    pub pending_lost: bool,
+    pub saved_lost: bool,
+}
+
+pub fn judge(a: Item, b: Item, p: Policy, disk: Option<Family>) -> Option<Change>
+    ensures { result ≡ specs.judge a b p disk }
+{
+    match (disk, rule(a, b, p, disk)) {
+        (Some(before), Some(after)) => Some(Change {
+            before,
+            after,
+            active_lost: lost(before.active, a, b, after),
+            pending_lost: lost(before.pending, a, b, after),
+            saved_lost: lost(before.saved, a, b, after),
+        }),
+        _ => None,
+    }
+}
