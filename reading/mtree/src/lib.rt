@@ -1,0 +1,103 @@
+//! The mtree dialect used in Arch packages. Input is a single decompressed line.
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Drop)]
+struct Split {
+    words: Vec<Vec<u8>>,
+    word: Vec<u8>,
+}
+
+fn boundary(mut s: Split) -> Split
+    ensures { result ≡ specs.boundary s }
+{
+    if !s.word.is_empty() {
+        s.words.push(s.word);
+        s.word = Vec::new();
+    }
+    s
+}
+
+fn consume(mut s: Split, b: u8) -> Split
+    ensures { result ≡ specs.consume s b }
+{
+    if b == 9 || b == 32 { return boundary(s); }
+    s.word.push(b);
+    s
+}
+
+/// Split on tabs and spaces before decoding octal escapes.
+pub fn words(line: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.words line.now }
+{
+    let mut s = Split { words: Vec::new(), word: Vec::new() };
+    for &b in line {
+        s = consume(s, b);
+    }
+    boundary(s).words
+}
+
+#[derive(Drop)]
+pub struct Attribute {
+    pub key: Vec<u8>,
+    pub value: Vec<u8>,
+}
+
+#[derive(Drop)]
+struct Pair {
+    attr: Attribute,
+    separated: bool,
+}
+
+fn append(mut p: Pair, b: u8) -> Pair
+    ensures { result ≡ specs.append p b }
+{
+    if p.separated { p.attr.value.push(b); }
+    else if b == 61 { p.separated = true; }
+    else { p.attr.key.push(b); }
+    p
+}
+
+/// A nonempty key followed by '='. An unset word must omit '='.
+pub fn attribute(word: &[u8], unset: bool) -> Option<Attribute>
+    ensures { result ≡ specs.attribute word.now unset }
+{
+    let mut p = Pair {
+        attr: Attribute { key: Vec::new(), value: Vec::new() },
+        separated: false,
+    };
+    for &b in word {
+        p = append(p, b);
+    }
+    if p.attr.key.is_empty() || p.separated == unset { None } else { Some(p.attr) }
+}
+
+fn mentions(changes: &[Attribute], key: &[u8], unset: bool) -> bool
+    ensures { result ≡ specs.mentions changes.now key.now unset }
+{
+    for item in changes {
+        if item.key.as_slice() == key || (unset && item.key.as_slice() == b"all") {
+            return true;
+        }
+    }
+    false
+}
+
+/// For an entry or /set, use changed attributes in place of like-named defaults.
+/// For /unset, remove the named defaults. The caller rejects duplicate keys per line.
+pub fn effective(defaults: &[Attribute], changes: &[Attribute], unset: bool) -> Vec<Attribute>
+    ensures { result ≡ specs.effective defaults.now changes.now unset }
+{
+    let mut out = Vec::new();
+    for old in defaults {
+        if !mentions(changes, &old.key, unset) {
+            out.push(Attribute { key: old.key.clone(), value: old.value.clone() });
+        }
+    }
+    if !unset {
+        for item in changes {
+            out.push(Attribute { key: item.key.clone(), value: item.value.clone() });
+        }
+    }
+    out
+}

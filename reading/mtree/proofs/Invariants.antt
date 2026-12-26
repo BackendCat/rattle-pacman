@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from RattleGenerated.Prelude use ◌≡◌, ◌++◌, []
+from Rattle.mtree.crate.given use words-given, attribute-given, mentions-given, effective-given
+from Rattle.mtree.specs use split, start, pair, blank, mentions as has, keep
+
+abbrev pub words {𝓁} : words-given {𝓁, _}
+words = record {
+  loop-b = λ n. split n.s n.b-iterator ≡ split start n.line.now;
+}
+abbrev pub attribute {𝓁} : attribute-given {𝓁, _}
+attribute = record {
+  loop-b = λ n. pair n.p n.b-iterator ≡ pair blank n.word.now;
+}
+abbrev pub mentions {𝓁} : mentions-given {𝓁, _}
+mentions = record {
+  loop-item = λ n. has n.item-iterator n.key.now n.unset ≡ has n.changes.now n.key.now n.unset;
+}
+abbrev pub effective {𝓁} : effective-given {𝓁, _}
+effective = record {
+  loop-old = λ n. keep n.old-iterator n.changes.now n.unset n.out ≡ keep n.defaults.now n.changes.now n.unset [];
+  loop-item = λ n. n.out ++ n.item-iterator ≡ keep n.defaults.now n.changes.now n.unset [] ++ n.changes.now;
+}

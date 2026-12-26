@@ -1,0 +1,56 @@
+from RattleGenerated.Prelude use Bool, Option, List, Some, None, [], cond, eqb, length, true, false, ℕ,
+  ◌∷◌, ◌++◌, ◌≡◌, ◌&&◌, ◌||◌, refl
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.mtree.types use Split, Pair, Attribute
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub boundary : Split → Split
+boundary s = cond (eqb (length s.word) 0) s (record { words = s.words ++ [ s.word ]; word = [] })
+abbrev pub consume : Split → ℕ → Split
+consume s b = cond (eqb b 32 || eqb b 9) (boundary s) (record s { word = s.word ++ [ b ] })
+abbrev pub split : Split → Bytes → List Bytes
+split s [] = (boundary s).words
+split s (b ∷ bs) = split (consume s b) bs
+abbrev pub start : Split
+start = record { words = []; word = [] }
+abbrev pub words : Bytes → List Bytes
+words = split start
+
+abbrev pub append : Pair → ℕ → Pair
+append p b = cond p.separated
+  (record p { attr = record p.attr { value = p.attr.value ++ [ b ] } })
+  (cond (eqb b 61) (record p { separated = true })
+    (record p { attr = record p.attr { key = p.attr.key ++ [ b ] } }))
+abbrev pub pair : Pair → Bytes → Pair
+pair p [] = p
+pair p (b ∷ bs) = pair (append p b) bs
+abbrev pub blank : Pair
+blank = record { attr = record { key = []; value = [] }; separated = false }
+abbrev pub attribute : Bytes → Bool → Option Attribute
+attribute bs unset = let p = pair blank bs in
+  cond (eqb (length p.attr.key) 0 || cond p.separated unset (cond unset false true)) None (Some p.attr)
+
+abbrev pub mentions : List Attribute → Bytes → Bool → Bool
+mentions [] _ _ = false
+mentions (a ∷ rest) key unset =
+  list_eq eqb a.key key || (unset && list_eq eqb a.key [ 97, 108, 108 ]) || mentions rest key unset
+abbrev pub keep : List Attribute → List Attribute → Bool → List Attribute → List Attribute
+keep [] _ _ out = out
+keep (a ∷ rest) changes unset out =
+  keep rest changes unset (cond (mentions changes a.key unset) out (out ++ [ a ]))
+abbrev pub effective : List Attribute → List Attribute → Bool → List Attribute
+effective defaults changes unset = let base = keep defaults changes unset [] in
+  cond unset base (base ++ changes)
+
+abbrev mode : Attribute
+mode = record { key = [ 109, 111, 100, 101 ]; value = [ 54, 52, 52 ] }
+abbrev owner : Attribute
+owner = record { key = [ 117, 105, 100 ]; value = [ 48 ] }
+abbrev newer : Attribute
+newer = record mode { value = [ 54, 48, 48 ] }
+replace : effective [ mode, owner ] [ newer ] false ≡ [ owner, newer ]
+replace = refl
+clear : effective [ mode, owner ] [ record { key = [ 97, 108, 108 ]; value = [] } ] true ≡ []
+clear = refl
