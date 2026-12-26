@@ -1,6 +1,7 @@
 """Read-only queries on a local package database, with C locale output in UTC."""
 
 import argparse
+from dataclasses import replace
 import os
 import re
 import stat
@@ -11,7 +12,7 @@ from pathlib import Path
 from time import gmtime, strftime
 
 from .engine import satisfies_many
-from .reader import local
+from .reader import local, package as read_archive
 
 
 def _path(value):
@@ -23,15 +24,21 @@ def _path(value):
 def _arguments(argv):
     parser = argparse.ArgumentParser(prog="rattle-pacman", allow_abbrev=False)
     parser.add_argument("-Q", "--query", action="store_true", required=True)
+    parser.add_argument("-p", "--file", action="store_true")
     parser.add_argument("-i", "--info", action="count", default=0)
     parser.add_argument("-l", "--list", action="store_true")
     parser.add_argument("-k", "--check", action="count", default=0)
     parser.add_argument("-o", "--owns", action="store_true")
     parser.add_argument("-q", "--quiet", action="store_true")
-    parser.add_argument("-r", "--root", required=True, type=_path)
+    parser.add_argument("-r", "--root", type=_path)
     parser.add_argument("-b", "--dbpath", type=_path)
     parser.add_argument("targets", nargs="*")
     args = parser.parse_intermixed_args(argv)
+    if args.file:
+        if args.check or args.owns or args.dbpath or not args.targets:
+            raise ValueError("archive queries need file arguments and support -Qp, -Qip and -Qlp")
+    elif args.root is None:
+        raise ValueError("local queries require --root DIR")
     if args.info > 1 or args.check > 1:
         raise ValueError("only single -i and -k checks are supported")
     if args.owns and (args.info or args.list or args.check):
@@ -79,13 +86,15 @@ def _reverse(packages, matches, field):
     return reverse
 
 
-def _size(value):
+def _size(value, basis=None):
     # The reference switches units only above 2048 of the smaller unit.
     size = int(value)
+    basis = size if basis is None else int(basis)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"):
-        if size <= 2048:
+        if basis <= 2048:
             return f"{size:.2f} {unit}"
         size /= 1024
+        basis /= 1024
     raise ValueError("installed size out of range")
 
 
@@ -103,7 +112,7 @@ def _validation(values):
     return "  ".join(label for key, label in labels if key in values) or "Unknown"
 
 
-def _info(package, matches, required, optional):
+def _info(package, matches, required=(), optional=(), *, repo=None, archive=None):
     fields = package.fields
 
     def field(key, default="None"):
@@ -117,6 +126,8 @@ def _info(package, matches, required, optional):
         status = " [installed]" if matches[_dependency(value)] else ""
         options.append(value + status)
     reasons = {"0": "Explicitly installed", "1": "Installed as a dependency for another package"}
+    if repo is not None:
+        row("Repository", repo)
     row("Name", package.name)
     row("Version", package.version)
     row("Description", field("DESC"))
@@ -127,17 +138,34 @@ def _info(package, matches, required, optional):
     row("Provides", field("PROVIDES"))
     row("Depends On", field("DEPENDS"))
     row("Optional Deps", "\n                  ".join(options))
-    row("Required By", "  ".join(sorted(required)))
-    row("Optional For", "  ".join(sorted(optional)))
+    if repo is None and archive is None:
+        row("Required By", "  ".join(sorted(required)))
+        row("Optional For", "  ".join(sorted(optional)))
     row("Conflicts With", field("CONFLICTS"))
     row("Replaces", field("REPLACES"))
-    row("Installed Size", _size(field("SIZE", "0")))
+    basis = None
+    if repo is not None:
+        basis = field("CSIZE", "0")
+        row("Download Size", _size(basis))
+    if archive is not None:
+        basis = archive.stat().st_size
+        row("Compressed Size", _size(basis))
+    row("Installed Size", _size(field("ISIZE" if repo is not None else "SIZE", "0"), basis))
     row("Packager", field("PACKAGER"))
     row("Build Date", _date(field("BUILDDATE", "0")))
-    row("Install Date", _date(field("INSTALLDATE", "0")))
-    row("Install Reason", reasons.get(field("REASON", "0"), "Unknown"))
-    row("Install Script", "Yes" if package.script else "No")
-    row("Validated By", _validation(fields.get("VALIDATION", ())))
+    if repo is None:
+        if archive is None:
+            row("Install Date", _date(field("INSTALLDATE", "0")))
+            row("Install Reason", reasons.get(field("REASON", "0"), "Unknown"))
+        row("Install Script", "Yes" if package.script else "No")
+        row("Validated By", _validation(fields.get("VALIDATION", ("none",) if archive else ())))
+        if archive is not None:
+            row("Signatures", "Not checked" if Path(str(archive) + ".sig").exists() else "None")
+    else:
+        methods = ["sha256"] if "SHA256SUM" in fields else ["md5"] if "MD5SUM" in fields else []
+        if "PGPSIG" in fields:
+            methods.append("pgp")
+        row("Validated By", _validation(methods))
     print()
 
 
@@ -310,8 +338,29 @@ def _query(args, packages, root, root_fd):
     return int(failed)
 
 
+def _archives(args):
+    aliases = {"pkgdesc": "DESC", "license": "LICENSE", "group": "GROUPS",
+               "depend": "DEPENDS", "optdepend": "OPTDEPENDS", "conflict": "CONFLICTS"}
+    prefix = os.path.join(str(args.root.resolve()), "") if args.root else "/"
+    for filename in args.targets:
+        path = Path(filename)
+        p = read_archive(path)
+        if args.info:
+            fields = {aliases.get(k, k.upper()): v for k, v in p.fields.items()}
+            _info(replace(p, fields=fields), defaultdict(set), archive=path)
+        if args.list:
+            label = "" if args.quiet else p.name + " "
+            for entry in p.files:
+                print(label + prefix + entry)
+        if not (args.info or args.list):
+            print(p.name if args.quiet else f"{p.name} {p.version}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     args = _arguments(argv)
+    if args.file:
+        return _archives(args)
     root = args.root.resolve(strict=True)
     root_fd = os.open(root, _DIR_FLAGS)
     try:
