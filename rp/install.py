@@ -76,10 +76,12 @@ def _stage(p, folder, stage, keyring):
     return dest, expected
 
 
-def install_empty(plan, destination, folder, keyring):
-    from placing import apply
+def install_empty(plan, destination, folder, keyring, *, resume=False):
+    from placing import apply, recover_empty
     root = destination.absolute()
-    if root.is_symlink() or not root.is_dir() or root.samefile("/") or any(root.iterdir()):
+    if root.is_symlink() or not root.is_dir() or root.samefile("/"):
+        raise ValueError("give an existing private destination directory")
+    if not resume and any(root.iterdir()):
         raise ValueError("give an existing, empty, private destination directory")
     if not plan.install or plan.remove:
         raise ValueError("expected a nonempty install plan without removals")
@@ -88,7 +90,11 @@ def install_empty(plan, destination, folder, keyring):
     with TemporaryDirectory(prefix="rattle-pacman-") as work:
         stage = Path(work).resolve()
         archives = [_stage(p, folder, stage, keyring.resolve(strict=True)) for p in plan.install]
-        result = apply(root, archives, dependencies=plan.dependencies, require_empty=True)
+        result = None
+        if resume:
+            result = recover_empty(root, archives, dependencies=plan.dependencies)
+        if result is None:
+            result = apply(root, archives, dependencies=plan.dependencies, require_empty=True)
     for message in result.messages:
         print(message, file=sys.stderr)
     print(f"Placed {len(archives)} packages in {root}")

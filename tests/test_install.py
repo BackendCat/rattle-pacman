@@ -57,6 +57,33 @@ class Offline(unittest.TestCase):
             install.install_empty(self.plan, self.directory, self.base, self.keyring)
         self.assertTrue(marker.exists())
 
+    def test_resume_authenticates_before_recovery(self):
+        (self.directory / ".rattle-place.log").touch()
+        Path(str(self.archive) + ".sig").write_bytes(b"invalid data")
+        with patch("placing.apply") as apply, patch("placing.recover_empty") as recover:
+            with self.assertRaisesRegex(ValueError, "gpgv rejected"):
+                install.install_empty(self.plan, self.directory, self.base, self.keyring, resume=True)
+            recover.assert_not_called()
+            apply.assert_not_called()
+
+    def test_resume_uses_fresh_pairs_and_preserves_status(self):
+        pair = self.archive, self.fields["SHA256SUM"][0]
+        completed = SimpleNamespace(status=2, messages=())
+        with (patch("rp.install._stage", return_value=pair),
+              patch("placing.apply", return_value=completed) as apply,
+              patch("placing.recover_empty", return_value=completed) as recover,
+              patch("builtins.print")):
+            def retry():
+                status = install.install_empty(self.plan, self.directory, self.base,
+                                               self.keyring, resume=True)
+                self.assertEqual(2, status)
+            retry()
+            recover.assert_called_once_with(self.directory, [pair], dependencies=())
+            apply.assert_not_called()
+            recover.return_value = None
+            retry()
+            apply.assert_called_once_with(self.directory, [pair], dependencies=(), require_empty=True)
+
     def test_signed_metadata_must_match(self):
         q = Package("demo", "1-1", (), fields={"arch": ["any"]})
         install._check_fields(self.p, q)

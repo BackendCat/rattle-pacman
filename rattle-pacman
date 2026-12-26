@@ -24,7 +24,7 @@ def main(argv):
         print("rattle-pacman --root DIR -Q[i|l|o|k] [TARGET ...]")
         print("rattle-pacman -Qp[i|l] ARCHIVE ...")
         print("rattle-pacman --repo NAME=DB -S[i|s|p|up] [TARGET ...]")
-        print("rattle-pacman install-empty DIR --repo NAME=DB --keyring FILE --packages DIR TARGET ...")
+        print("rattle-pacman install-empty DIR [--resume] --repo NAME=DB --keyring FILE --packages DIR TARGET ...")
         return int(not argv)
     return query.main(argv)
 

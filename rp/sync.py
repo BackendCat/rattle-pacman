@@ -28,6 +28,8 @@ def _arguments(argv, install):
     parser.add_argument("--packages", type=_directory, required=install, help="local archive directory")
     if install:
         parser.add_argument("destination", type=Path)
+        parser.add_argument("--resume", action="store_true",
+                            help="retry an interrupted install in the same private, originally empty root")
         parser.add_argument("--keyring", type=Path, required=True, help="trusted public keys for gpgv")
     else:
         parser.add_argument("-S", "--sync", action="store_true", required=True)
@@ -99,7 +101,7 @@ def main(argv, *, install=False):
     if install:
         from .install import install_empty
         plan = solving.solve(repos, {}, args.targets)
-        return install_empty(plan, args.destination, args.packages, args.keyring)
+        return install_empty(plan, args.destination, args.packages, args.keyring, resume=args.resume)
     installed = _installed(args.root)
     if args.info:
         rows = solving.info(repos, args.targets)
