@@ -66,8 +66,9 @@ This output says nothing about the presence or authenticity of the archives.
 ## Empty install
 
 Use a **private, disposable directory** on one filesystem. It must already exist and
-be empty. Keep exclusive control through completion and recovery. No outside writers,
-mounts under the root or concurrent package managers. Use an unprivileged account.
+be empty and have no default POSIX ACL. Keep exclusive control through completion and recovery.
+No outside writers, mounts under the root or concurrent package managers.
+Use an unprivileged account.
 For ownership and capabilities use one persistent fakeroot session during a test.
 Fakeroot simulates metadata. It cannot transfer the simulated ownership to a bootable system.
 
