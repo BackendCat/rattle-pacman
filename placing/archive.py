@@ -114,6 +114,8 @@ def member(tar, m, messages):
             entry.caps = base64.b64decode(value + "===")
         elif ".xattr." in key or ".acl." in key:
             messages.add(f"Attribute skipped on {m.name!r} ({key!r})")
+    if entry.caps and entry.kind != "file":
+        messages.add(f"Capability skipped on {m.name!r} ({entry.caps.hex()})")
     return entry
 
 

@@ -58,6 +58,7 @@ class Entry:
     gid: int = 0
     ns: int = 0
     caps: bytes = b""
+    attrs: dict[str, bytes] = field(default_factory=dict)
 
 
 @dataclass

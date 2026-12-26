@@ -45,6 +45,9 @@ def _stage_file(fd, slot, path, entry, messages):
         _write(out, entry.data)
         _owner(messages, entry.uid, entry.gid, lambda: os.fchown(out, entry.uid, entry.gid))
         os.fchmod(out, entry.mode)
+        require(stat.S_IMODE(os.fstat(out).st_mode) == entry.mode, f"Cannot set mode at {path!r}")
+        for key, value in entry.attrs.items():
+            os.setxattr(out, key, value)
         if entry.caps:
             try:
                 os.setxattr(out, "security.capability", entry.caps)
@@ -68,6 +71,7 @@ def directory_values(plan):
 
 
 def publish(root, plan, request):
+    root.writable(plan)
     os.mkdir(STAGE, 0o700, dir_fd=root.fd)
     os.fsync(root.fd)
     with root.directory(STAGE) as stage:
@@ -250,6 +254,17 @@ def resume(root, request=None, validate=None):
     require(request is None or record["request"] == request,
             "A different transaction needs recovery first")
     messages = validate.published(record, bool(stage)) if validate else set(record["messages"])
+    if action == "Retire":
+        for path, (_, ino) in record["moves"].items():
+            st = root.stat(path)
+            require(st and st.st_ino == ino, f"Missing installed inode at {path!r}")
+        for path in record["unlink"]:
+            require(root.stat(path) is None, f"File still present at {path!r}")
+        for path, (_, uid, gid, _) in record["dirs"].items():
+            st = root.stat(path)
+            require(st and stat.S_ISDIR(st.st_mode), f"Missing installed directory at {path!r}")
+            if (st.st_uid, st.st_gid) != (uid, gid):
+                messages.add(f"Could not set ownership to {uid}:{gid}")
     if action == "Replay":
         # A previous caller may have died just after publishing the name.
         os.fsync(root.fd)
@@ -263,6 +278,10 @@ def resume(root, request=None, validate=None):
     os.fsync(root.fd)
     os.unlink(LOG, dir_fd=root.fd)
     os.fsync(root.fd)
+    return result(messages)
+
+
+def result(messages):
     if messages:
         return Result(2, ("Installation unfinished. Some actions were skipped.", *sorted(messages)))
     return Result(0, ())

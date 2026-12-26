@@ -58,6 +58,14 @@ class EmptyInstall:
         names = {f"f{i}" for i in range(len(plan.put))}
         require(set(self.root.names(STAGE)) <= names | {MANIFEST}, "Unexpected staging files")
 
+    def complete(self):
+        # A stop can lose the return status after the last unlink. Check
+        # every expected name independently before reporting completion.
+        marker = self.root.stat(VERSION)
+        require(marker and stat.S_ISREG(marker.st_mode), "No complete offline installation")
+        plan = prepare(_Empty(), self.archives, *self.options, now=marker.st_mtime_ns)
+        return self._verify(plan, None, False, set())
+
     def published(self, record, stage):
         root, moves = self.root, record["moves"]
         require(not record["unlink"] and not record["prune"] and VERSION in moves,
@@ -67,17 +75,19 @@ class EmptyInstall:
         # is its timestamp. Read it from the version marker, then check the
         # same value against every generated record.
         slots = set(root.names(STAGE)) if stage else set()
-        def location(path):
-            slot = moves[path][0]
-            return STAGE + "/" + slot if slot in slots else path
-
-        marker = root.stat(location(VERSION))
+        slot = moves[VERSION][0]
+        marker = root.stat(STAGE + "/" + slot if slot in slots else VERSION)
         require(marker and stat.S_ISREG(marker.st_mode), "Missing database version marker")
         plan = prepare(_Empty(), self.archives, *self.options, now=marker.st_mtime_ns)
         require(directory_values(plan) == record["dirs"] and plan.put.keys() == moves.keys(),
                 "Journal differs from the verified installation")
+        return self._verify(plan, moves, stage, slots)
+
+    def _verify(self, plan, moves, stage, slots):
+        root = self.root
         children = defaultdict(set)
-        children[""].add(LOG)
+        if moves is not None:
+            children[""].add(LOG)
         if stage:
             children[""].add(STAGE)
         for path in plan.dirs.keys() | plan.put.keys():
@@ -98,17 +108,21 @@ class EmptyInstall:
             require(set(root.names(folder)) <= children[folder], f"Unexpected files in {folder!r}")
 
         counts = Counter(e.target if e.kind == "hard" else path for path, e in plan.put.items())
+        inodes = {}
         for i, (path, entry) in enumerate(ordered(plan)):
-            slot, ino = moves[path]
-            require(slot == f"f{i}", f"Unexpected slot at {path!r}")
-            name = location(path)
+            slot = f"f{i}"
+            name = STAGE + "/" + slot if slot in slots else path
             if name != path:
                 require(root.stat(path) is None, f"Occupied destination at {path!r}")
             st = root.stat(name)
             source = entry.target if entry.kind == "hard" else path
             origin = plan.put[source]
-            require(st and st.st_ino == ino == moves[source][1] and st.st_nlink == counts[source]
-                    and st.st_mtime_ns == origin.ns, f"Changed inode or metadata at {path!r}")
+            require(st and st.st_nlink == counts[source] and st.st_mtime_ns == origin.ns,
+                    f"Changed metadata at {path!r}")
+            if moves is not None:
+                require(moves[path] == [slot, st.st_ino], f"Changed slot or inode at {path!r}")
+            inodes[path] = st.st_ino
+            require(inodes[path] == inodes[source], f"Changed hard link at {path!r}")
             if source == path:
                 _owner(st, entry, plan.messages)
                 _content(root, name, path, entry, plan.messages)

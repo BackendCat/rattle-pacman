@@ -1,4 +1,5 @@
 """Turn one decided transaction into disjoint final names before the first write."""
+import os
 import re
 import stat
 import time
@@ -30,8 +31,13 @@ def side(root, path, claimed):
 
 
 def copy(root, path, st):
+    with root.regular(path) as (fd, _):
+        attrs = os.listxattr(fd)
+        require(all(key.startswith("user.") for key in attrs),
+                f"Cannot preserve system attributes on saved file at {path!r}")
+        values = {key: os.getxattr(fd, key) for key in attrs}
     return Entry(data=root.read(path), mode=stat.S_IMODE(st.st_mode),
-                 uid=st.st_uid, gid=st.st_gid, ns=st.st_mtime_ns)
+                 uid=st.st_uid, gid=st.st_gid, ns=st.st_mtime_ns, attrs=values)
 
 
 def rotate(root, plan, path, claimed, saved):

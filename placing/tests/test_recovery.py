@@ -66,6 +66,19 @@ class Recovery(unittest.TestCase):
         self.assertEqual([], list(self.root.iterdir()))
         self.check(apply(self.root, self.pkgs, require_empty=True))
 
+    def test_lost_final_status(self):
+        expected = apply(self.root, self.pkgs, require_empty=True)
+        self.assertIsNone(recover_empty(self.root, self.pkgs))
+        with untouched(self.base):
+            actual = recover_empty(self.root, self.pkgs, check_complete=True)
+        self.assertEqual(expected, actual)
+        self.deny(recover_empty, self.pkgs, dependencies=["sample"], check_complete=True)
+        (self.root / "extra").touch()
+        self.deny(recover_empty, self.pkgs, check_complete=True)
+        (self.root / "extra").unlink()
+        (self.root / "s").write_text("edit")
+        self.deny(recover_empty, self.pkgs, check_complete=True)
+
     def test_bad_request(self):
         self.commit()
         self.deny(apply, self.pkgs, require_empty=True)
@@ -152,6 +165,35 @@ class Recovery(unittest.TestCase):
         self.assertIn("s\t(null)\nabsent\t(null)\n", text)
         apply(self.root, [], remove=["sample"])
         self.assertFalse((self.root / ITEM).exists())
+
+    def test_read_only_parent(self):
+        if not os.geteuid():
+            self.skipTest("Needs unprivileged permissions")
+        folder = self.root / "lib"
+        folder.mkdir(mode=0o555)
+        self.deny(apply, self.pkgs)
+
+    def test_saved_attributes(self):
+        pkg = archive(self.base / "backup", [("s", "default")], extra="backup = s\n")
+        apply(self.root, [pkg])
+        active = self.root / "s"
+        saved = self.root / "s.pacsave"
+        active.write_text("local change")
+        saved.write_text("old copy")
+        os.setxattr(active, "user.note", b"local")
+        os.setxattr(saved, "user.note", b"old")
+        active.chmod(0o600)
+        apply(self.root, [], remove=["sample"])
+        self.assertEqual("local change", saved.read_text())
+        self.assertEqual(0o600, saved.stat().st_mode & 0o7777)
+        self.assertEqual(b"local", os.getxattr(saved, "user.note"))
+        self.assertEqual(b"old", os.getxattr(self.root / "s.pacsave.1", "user.note"))
+
+    def test_incomplete_retirement(self):
+        self.commit()
+        self.stage.rename(self.base / "lost-stage")
+        self.deny(recover)
+        self.deny(recover_empty, self.pkgs)
 
     def test_xz(self):
         path, _ = self.pkgs[0]
