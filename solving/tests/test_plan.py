@@ -85,6 +85,16 @@ class Solver(TestCase):
         self.assertFalse(run(a, installed=[old], targets=[], ignore_groups=["hold"], upgrade=True).install)
         self.assertFalse(run(old, installed=[a], targets=[], upgrade=True).install)
 
+    def test_ignore_patterns(self):
+        a, b, c = pkg("a", "2"), pkg("b", "2", groups="hold"), pkg("c", "2")
+        old = [pkg("a", groups="legacy"), pkg("b"), pkg("c")]
+        for kwargs in (dict(ignore=["a,b"]), dict(ignore=["[ab]*"]),
+                       dict(ignore_groups=["leg?cy,h*"])):
+            plan = run(a, b, c, installed=old, targets=[], upgrade=True, **kwargs)
+            self.assertEqual(plan.install, (c,))
+            self.assertEqual(plan.remove, (old[2],))
+        self.assertEqual(run(a, b, c, targets=["hold"], ignore=["*"]).install, (b,))
+
     def test_replacement(self):
         old = pkg("old")
         a = pkg("a", replaces="old<=1", provides="old", conflicts="old")
