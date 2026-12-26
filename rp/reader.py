@@ -1,4 +1,7 @@
 """ALPM records. Adapted from rarchlib.records (MIT). No host defaults."""
+import hashlib
+import zlib
+from io import BytesIO
 import os
 import re
 import stat
@@ -6,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .archive import members
 from .engine import batch, relations
 
 LIMIT = 64 << 20
@@ -160,3 +164,132 @@ def local(db: Path) -> dict[str, Package]:
                     raise ValueError("local database too large")
                 records[folder] = desc, files, "install" in os.listdir(fd)
     return _decode(records)
+
+
+def repository(path: Path) -> dict[str, Package]:
+    """Read a complete sync database, preserving the order of values in each section."""
+    records = {}
+    dirs = set()
+    for entry, data in members(path, lambda e: not e.isdir(), LIMIT, TOTAL):
+        directory, sep, kind = entry.name.partition("/")
+        if not directory or directory in (".", ".."):
+            raise ValueError("invalid repository directory")
+        if not sep and entry.isdir():
+            dirs.add(directory)
+        elif kind in ("desc", "files") and data is not None:
+            records.setdefault(directory, {})[kind] = data
+        else:
+            raise ValueError(f"unexpected repository member {entry.name!r}")
+    listing = any("files" in r for r in records.values()) or path.name.endswith(".files")
+    if dirs - records.keys() or any("desc" not in r or (listing and "files" not in r)
+                                   for r in records.values()):
+        raise ValueError("incomplete repository")
+    return _decode({d: (r["desc"], r.get("files", b""), False) for d, r in records.items()})
+
+
+def _plain(word):
+    if "\\" not in word:
+        return word
+    if re.search(r"\\(?![0-3][0-7]{2})", word):
+        raise ValueError("unsupported mtree escape")
+    return re.sub(rb"\\([0-3][0-7]{2})", lambda m: bytes([int(m[1], 8)]), word.encode()).decode()
+
+
+def mtree(raw: bytes) -> dict[str, Default]:
+    """Decode the gzip mtree used in Arch packages, with cumulative defaults."""
+    engine = zlib.decompressobj(wbits=31)
+    try:
+        text = engine.decompress(raw, LIMIT + 1)
+    except zlib.error as exc:
+        raise ValueError("invalid compressed mtree") from exc
+    if not engine.eof or engine.unused_data or len(text) > LIMIT or not text.startswith(b"#mtree\n"):
+        raise ValueError("invalid, truncated or oversized mtree")
+
+    common, found = {}, {}
+    for raw_line in BytesIO(text):
+        line = raw_line.decode().removesuffix("\n")
+        if not line or line.startswith("#"):
+            continue
+        name, *parts = line.split()
+        if name == "/unset":
+            for key in parts:
+                if key == "all":
+                    common.clear()
+                else:
+                    common.pop(key, None)
+            continue
+        attrs = {}
+        for part in parts:
+            key, sep, value = part.partition("=")
+            if not sep or not key or key in attrs:
+                raise ValueError("invalid mtree attribute")
+            attrs[key] = value
+        if name == "/set":
+            common.update(attrs)
+            if len(common) > 64:
+                raise ValueError("too many mtree defaults")
+            continue
+        if not name.startswith("./"):
+            raise ValueError("expected relative mtree entry")
+        path = _plain(name[2:])
+        if path in found or not path or "\n" in path:
+            raise ValueError(f"invalid or duplicate mtree path {path!r}")
+        words = common | attrs
+        kind = words.get("type")
+        if kind not in ("dir", "file", "link") or (kind == "link") != ("link" in words):
+            raise ValueError(f"invalid mtree type for {path!r}")
+        for key, length in (("sha256digest", 64), ("md5digest", 32)):
+            if key in words and not re.fullmatch("[a-f0-9]{" + str(length) + "}", words[key]):
+                raise ValueError(f"bad {key}")
+        found[path] = Default(
+            folder=kind == "dir",
+            link=_plain(words["link"]) if kind == "link" else None,
+            sha256=words.get("sha256digest"),
+            md5=words.get("md5digest"),
+            size=int(words.get("size", -1)),
+            time=int(words.get("time", "-1").partition(".")[0]),
+            attributes=words,
+        )
+    if found and batch(b"P", ["\n".join(found).encode()]) != [b"1"]:
+        raise ValueError("unsafe mtree path")
+    return found
+
+
+def installed_defaults(db: Path, package: Package) -> dict[str, Default]:
+    folder = f"{package.name}-{package.version}"
+    if "/" in folder or folder in (".", ".."):
+        raise ValueError("invalid database entry")
+    with _directory(db) as base, _directory("local", base) as root, _directory(folder, root) as fd:
+        return mtree(_read(fd, "mtree")) if "mtree" in os.listdir(fd) else {}
+
+
+_METADATA = {".PKGINFO", ".BUILDINFO", ".INSTALL", ".CHANGELOG", ".MTREE"}
+
+
+def package(path: Path) -> Package:
+    """Read archive names and metadata. Payload content and signatures are outside this check."""
+    parts, files = {}, []
+    for entry, data in members(path, lambda e: e.name in _METADATA, LIMIT, TOTAL):
+        if data is not None:
+            parts[entry.name] = data
+        else:
+            files.append(entry.name + ("/" if entry.isdir() else ""))
+    if ".PKGINFO" not in parts:
+        raise ValueError("missing .PKGINFO")
+    fields, build = _documents([parts[".PKGINFO"], parts.get(".BUILDINFO", b"")], sections=False)
+    name, version = _identity(fields, archive=True)
+    arch = _one(fields, "arch")
+    if ".BUILDINFO" in parts:
+        if _one(build, "format") not in ("1", "2"):
+            raise ValueError("unsupported .BUILDINFO format")
+        if [_one(build, k) for k in ("pkgname", "pkgver", "pkgarch")] != [name, version, arch]:
+            raise ValueError("package identity differs from .BUILDINFO")
+    defaults = mtree(parts[".MTREE"]) if ".MTREE" in parts else {}
+    for key in (".PKGINFO", ".BUILDINFO"):
+        digest = defaults.get(key, Default()).sha256
+        if digest and (key not in parts or hashlib.sha256(parts[key]).hexdigest() != digest):
+            raise ValueError(f"{key} differs from mtree digest")
+    result = Package(name, version, tuple(sorted(files)), dict.fromkeys(fields.get("backup", ())),
+                     defaults, ".INSTALL" in parts, fields, build)
+    _validate([result])
+    return result
