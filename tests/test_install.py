@@ -1,0 +1,74 @@
+"""The CLI authenticates the plan in private before handing anything to placement."""
+import hashlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rp import install
+from rp.reader import Package
+
+
+class Offline(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.directory = self.base / "empty"
+        self.directory.mkdir()
+        self.archive = self.base / "demo-1-1-any.pkg.tar.zst"
+        self.archive.write_bytes(b"fixture")
+        self.keyring = self.base / "public.gpg"
+        self.keyring.write_bytes(b"invalid keyring")
+        self.fields = {"FILENAME": [self.archive.name], "ARCH": ["any"], "CSIZE": ["7"],
+                       "SHA256SUM": [hashlib.sha256(b"fixture").hexdigest()]}
+        self.p = Package("demo", "1-1", (), fields=self.fields)
+        self.plan = SimpleNamespace(install=(self.p,), remove=(), dependencies=())
+
+    def refuse(self, pattern):
+        with patch("placing.apply") as apply:
+            with self.assertRaisesRegex(ValueError, pattern):
+                install.install_empty(self.plan, self.directory, self.base, self.keyring)
+            apply.assert_not_called()
+        self.assertFalse(list(self.directory.iterdir()))
+
+    def test_bad_checksum(self):
+        self.archive.write_bytes(b"changed")
+        self.refuse("SHA-256")
+
+    def test_no_signature(self):
+        self.refuse("PGPSIG")
+
+    def test_invalid_signature(self):
+        Path(str(self.archive) + ".sig").write_bytes(b"invalid data")
+        self.refuse("gpgv rejected")
+
+    def test_no_keyring(self):
+        self.keyring.unlink()
+        self.refuse("keyring")
+
+    def test_occupied(self):
+        marker = self.directory / "present"
+        marker.touch()
+        with self.assertRaisesRegex(ValueError, "empty"):
+            install.install_empty(self.plan, self.directory, self.base, self.keyring)
+        self.assertTrue(marker.exists())
+
+    def test_signed_metadata_must_match(self):
+        q = Package("demo", "1-1", (), fields={"arch": ["any"]})
+        install._check_fields(self.p, q)
+        for key in ("DEPENDS", "PROVIDES", "CONFLICTS", "REPLACES", "GROUPS"):
+            self.fields[key] = ["other"]
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                install._check_fields(self.p, q)
+            self.fields.pop(key)
+        q.name = "other"
+        with self.assertRaisesRegex(ValueError, "identity"):
+            install._check_fields(self.p, q)
+
+
+if __name__ == "__main__":
+    unittest.main()

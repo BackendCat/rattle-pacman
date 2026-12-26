@@ -33,7 +33,7 @@ def _stream(path):
         else:
             yield source
             return
-        with subprocess.Popen(cmd, stdin=source, stdout=subprocess.PIPE,
+        with subprocess.Popen(cmd, stdin=source, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               env={"PATH": os.defpath, "LC_ALL": "C"}) as child:
             try:
                 yield child.stdout
