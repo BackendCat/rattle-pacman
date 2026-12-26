@@ -119,6 +119,24 @@ def member(tar, m, messages):
     return entry
 
 
+def _hardlinks(files):
+    # Look up archive entries only. Flatten each chain once, even if the
+    # final regular file comes last. Never ask the host to resolve a target.
+    for name, entry in files.items():
+        if entry.kind != "hard":
+            continue
+        chain = set()
+        target = name
+        while target in files and files[target].kind == "hard":
+            require(target not in chain, f"Cyclic hard link at {name!r}")
+            chain.add(target)
+            target = files[target].target
+        require(target in files and files[target].kind == "file",
+                f"Hard link {name!r} needs a regular target in the same package")
+        for link in chain:
+            files[link].target = target
+
+
 def package(path, expected, messages, remaining):
     with Path(path).open("rb") as f:
         require(os.fstat(f.fileno()).st_size <= 512 << 20, "Compressed archive exceeds 512 MiB")
@@ -144,10 +162,8 @@ def package(path, expected, messages, remaining):
     name, version = fields["pkgname"][0], fields["pkgver"][0]
     identity(name, version)
     backups = {payload(x) for x in fields.get("backup", ())}
+    require(len(backups) == len(fields.get("backup", ())), "Duplicate backup declaration")
     for x in backups:
         require(x not in files or files[x].kind == "file", f"Non-regular backup {x!r}")
-    for x, e in files.items():
-        if e.kind == "hard":
-            require(e.target in files and files[e.target].kind == "file",
-                    f"Hard link {x!r} needs a regular target in the same package")
+    _hardlinks(files)
     return Package(name, version, fields, files, meta, backups), remaining

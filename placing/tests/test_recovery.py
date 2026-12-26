@@ -185,6 +185,28 @@ class Recovery(unittest.TestCase):
         self.assertTrue(any("existing mode 0755" in m and "0751" in m for m in result.messages))
         self.assertEqual(0o755, (self.root / "shared").stat().st_mode & 0o7777)
 
+    def test_hard_link_chain(self):
+        for order in (1, -1):
+            self.root = self.base / str(order)
+            self.root.mkdir()
+            entries = [("one", "payload"), ("two", (HARD, "one")), ("three", (HARD, "two"))]
+            pkg = archive(self.base / "chain", entries[::order])
+            result = apply(self.root, [pkg], require_empty=True)
+            self.assertEqual(result, recover_empty(self.root, [pkg], check_complete=True))
+            origin = self.root / "one"
+            self.assertEqual("payload", origin.read_text())
+            self.assertTrue(all(origin.samefile(self.root / link) for link in ("two", "three")))
+            apply(self.root, [], remove=["sample"])
+            self.assertFalse(origin.exists())
+        cycle = [("a", (HARD, "b")), ("b", (HARD, "a"))]
+        self.deny(apply, [archive(self.base / "cycle", cycle)])
+
+    def test_bad_backup_or_directory(self):
+        self.deny(apply, [archive(self.base / "duplicate", [("p", "data")],
+                                  extra="backup = p\nbackup = p\n")])
+        for mode in (0o111, 0o400):
+            self.deny(apply, [archive(self.base / "badmode", [("opt/", None)], directory_mode=mode)])
+
     def test_unreadable_file(self):
         pkg = archive(self.base / "exec", [("runner", "payload")], file_mode=0o111)
         if os.geteuid():

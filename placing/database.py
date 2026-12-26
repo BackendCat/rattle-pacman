@@ -121,6 +121,7 @@ def database(root, plan, old, retired, incoming, dependencies, now, skip):
         dependency = pkg.name in dependencies or (pkg.name in old and old[pkg.name].dependency)
         for record, entry in records(pkg, dependency, now, skip):
             path = folder + "/" + record
+            require(len(entry.data) <= 64 << 20, f"Local record exceeds 64 MiB at {path!r}")
             require(path in plan.unlink or root.stat(path) is None, f"Database conflict at {path!r}")
             plan.unlink.discard(path)
             plan.put[path] = entry
