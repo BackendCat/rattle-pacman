@@ -78,6 +78,7 @@ def _stage(p, folder, stage, keyring):
 
 def install_empty(plan, destination, folder, keyring, *, resume=False):
     from placing import apply, recover_empty
+    from placing.common import LOG
     root = destination.absolute()
     if root.is_symlink() or not root.is_dir() or root.samefile("/"):
         raise ValueError("give an existing private destination directory")
@@ -87,15 +88,19 @@ def install_empty(plan, destination, folder, keyring, *, resume=False):
         raise ValueError("expected a nonempty install plan without removals")
     if not keyring.is_file() or not keyring.stat().st_size:
         raise ValueError("expected a nonempty trusted public keyring")
+    action = "Placed"
     with TemporaryDirectory(prefix="rattle-pacman-") as work:
         stage = Path(work).resolve()
         archives = [_stage(p, folder, stage, keyring.resolve(strict=True)) for p in plan.install]
         result = None
         if resume:
+            published = (root / LOG).exists()
             result = recover_empty(root, archives, dependencies=plan.dependencies, check_complete=True)
+            if result is not None:
+                action = "Resumed placement of" if published else "Verified completed placement of"
         if result is None:
             result = apply(root, archives, dependencies=plan.dependencies, require_empty=True)
     for message in result.messages:
         print(message, file=sys.stderr)
-    print(f"Placed {len(archives)} packages in {root}")
+    print(f"{action} {len(archives)} packages in {root}")
     return result.status
