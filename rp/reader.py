@@ -76,7 +76,8 @@ def _identity(fields, archive=False):
     version = _one(fields, "pkgver" if archive else "VERSION")
     if not re.fullmatch(r"[a-zA-Z0-9_@+][a-zA-Z0-9_@+.-]*", name):
         raise ValueError(f"invalid name {name!r}")
-    if not re.fullmatch(r"(?:[0-9]+:)?[A-Za-z0-9_+.~]+-[0-9]+(?:\.[0-9]+)?", version):
+    # alpm-pkgver(7) permits punctuation outside the package name alphabet.
+    if not re.fullmatch(r"(?:[0-9]+:)?(?:(?![:/<>\-=])[!-~])+-[0-9]+(?:\.[0-9]+)?", version):
         raise ValueError(f"invalid package version {version!r}")
     return name, version
 

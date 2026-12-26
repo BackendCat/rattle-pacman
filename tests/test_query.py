@@ -46,6 +46,12 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(result.returncode, status, result.stderr)
         return result.stdout, result.stderr
 
+    def test_vercmp_command(self):
+        for a, b, sign in (("1:0", "2:0", -1), ("1:2.0-1", "9.0-4", 1),
+                           ("1.0", "1.0-8", 0), ("1.0-3", "1.0-8", -1)):
+            answer = subprocess.check_output([CLI, "vercmp", a, b], text=True, timeout=10)
+            self.assertEqual(answer, f"{sign}\n")
+
     def test_query(self):
         self.assertEqual(self.query("-Q"), ("alpha 1-1\nbeta 2-1\n", ""))
         self.assertEqual(

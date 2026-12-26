@@ -44,6 +44,14 @@ class Reading(unittest.TestCase):
             with self.subTest(expr=expr), self.assertRaises(ValueError):
                 engine.relations([expr])
 
+    def test_package_version_alphabet(self):
+        for version in ("3@beta-1", "3!beta-1", "2:3+dev-7.1", "3%beta-1"):
+            fields = {"NAME": ["note+@_7"], "VERSION": [version]}
+            self.assertEqual(reader._identity(fields), ("note+@_7", version))
+        for version in ("1:3:4-1", "1/2-3", "3>-1", "1-2-3", "3=-1", "3 -1", "-1", "1-2."):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                reader._identity({"NAME": ["pin"], "VERSION": [version]})
+
     def test_repeated_assignments_and_absent_backup(self):
         info = INFO + b"# comment\ndepend = lib>=1\ndepend = sh\npkgdesc = A = B"
         tree = gzip.compress(b"#mtree\n/set type=file\n/set mode=644\n./.PKGINFO sha256digest="
