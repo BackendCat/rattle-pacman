@@ -1,0 +1,153 @@
+"""Run against an actual planner, including the process boundary."""
+from itertools import product
+from types import SimpleNamespace
+from unittest import TestCase, main
+from unittest.mock import patch
+
+from solving import Refusal, _batch, solve, info, search
+
+
+def pkg(name, version="1-1", **fields):
+    return SimpleNamespace(name=name, version=version,
+                           fields={key.upper(): value.split() for key, value in fields.items()})
+
+
+def db(*packages):
+    return {p.name: p for p in packages}
+
+
+def run(*packages, targets=("a",), installed=(), **options):
+    return solve({"core": db(*packages)}, db(*installed), targets, **options)
+
+
+def names(packages):
+    return [p.name for p in packages]
+
+
+class Solver(TestCase):
+    def test_order_and_reinstall(self):
+        a, b, c = pkg("a", depends="b c"), pkg("b", depends="c"), pkg("c")
+        plan = run(a, b, c, installed=[a])
+        self.assertEqual(plan.install, (c, b, a))
+        self.assertEqual(plan.remove, (a,))
+        self.assertEqual(plan.dependencies, ("c", "b"))
+        self.assertFalse(run(a, b, c, installed=[a, b, c], needed=True).install)
+        self.assertEqual(run(a, b, c, installed=[c]).install, (b, a))
+
+    def test_providers(self):
+        a = pkg("a", depends="abi>=2")
+        b, c = pkg("b", provides="abi=3"), pkg("c", provides="abi=2")
+        self.assertEqual(run(a, c, b).install, (b, a))
+        with self.assertRaisesRegex(Refusal, "ambiguous provider for abi: b, c"):
+            run(a, b, c, strict_providers=True)
+        self.assertEqual(run(a, b, c, targets=["a", "c"], strict_providers=True).install, (c, a))
+        self.assertEqual(run(a, b, c, ignore=["b"]).install, (c, a))
+        for provision in ("abi", "abi=1"):
+            with self.assertRaisesRegex(Refusal, "missing dependency abi>=2 required by a"):
+                run(a, pkg("b", "9-1", provides=provision))
+
+    def test_repo_group_and_versions(self):
+        a = pkg("a", "2-1", groups="tools")
+        b = pkg("b", groups="tools")
+        other = pkg("a", "3-2", groups="tools")
+        repos = {"core": db(a), "extra": db(b, other)}
+        self.assertEqual(solve(repos, {}, ["tools"]).install, (a, b))
+        self.assertEqual(solve(repos, {}, ["extra/a"]).install, (other,))
+        self.assertEqual(solve(repos, {}, ["a>2"]).install, (other,))
+        self.assertEqual(solve(repos, {}, ["a=2", "a"]).install, (a,))
+        self.assertEqual(solve(repos, {}, ["a"], ignore=["a"]).install, (a,))
+        with self.assertRaisesRegex(Refusal, "target not found"):
+            solve(repos, {}, ["a>3"])
+
+    def test_upgrade(self):
+        old = pkg("a", "1-1")
+        a = pkg("a", "1:1-1", groups="hold")
+        b = pkg("b")
+        plan = run(a, b, targets=[], upgrade=True, installed=[old, b])
+        self.assertEqual(plan.install, (a,))
+        self.assertEqual(plan.remove, (old,))
+        self.assertFalse(run(a, installed=[old], targets=[], ignore_groups=["hold"], upgrade=True).install)
+        self.assertFalse(run(old, installed=[a], targets=[], upgrade=True).install)
+
+    def test_replacement(self):
+        old = pkg("old")
+        a = pkg("a", replaces="old<=1", provides="old", conflicts="old")
+        user = pkg("u", depends="old")
+        plan = run(a, installed=[old, user], targets=[], upgrade=True)
+        self.assertEqual(plan.install, (a,))
+        self.assertEqual(plan.remove, (old,))
+        with self.assertRaisesRegex(Refusal, "conflict"):
+            run(a, installed=[old])
+        with self.assertRaisesRegex(Refusal, "missing dependency old required by u"):
+            run(pkg("a", replaces="old"), installed=[old, user], targets=[], upgrade=True)
+        self.assertFalse(run(a, installed=[old], targets=[], upgrade=True, ignore=["old"]).remove)
+
+    def test_check_untouched_records_and_self(self):
+        with self.assertRaisesRegex(Refusal, "conflict"):
+            run(pkg("a", provides="abi=3"), installed=[pkg("b", conflicts="abi>=2")])
+        with self.assertRaisesRegex(Refusal, "missing dependency b required by c"):
+            run(pkg("a"), installed=[pkg("c", depends="b")])
+        with self.assertRaisesRegex(Refusal, "conflict"):
+            run(pkg("a"), installed=[pkg("b", conflicts="c"), pkg("c")])
+        self.assertEqual(names(run(pkg("a", provides="alias", conflicts="alias")).install), ["a"])
+
+    def test_cycle(self):
+        a, b = pkg("a", depends="b"), pkg("b", depends="a c")
+        c = pkg("c")
+        plan = run(a, b, c)
+        self.assertEqual(plan.install, (c, b, a))
+        self.assertEqual(plan.cycles, (("a", "b"),))
+        self.assertEqual(run(pkg("a", depends="a")).cycles, (("a",),))
+
+    def test_hostile_and_partial(self):
+        for target in ["a b", "a\nQ", "a\0", "a\t", "a=>2", ""]:
+            with self.assertRaises(Refusal):
+                run(pkg("a"), targets=[target])
+        with self.assertRaises(Refusal):
+            run(pkg("a", provides="bad<2"))
+        for status, data in [(1, b"OK\t0\t\t\t0\n"), (0, b""), (0, b"OK\t1\t\t\t\n"),
+                             (0, b"OK\t0 0\t\t\t\n"), (0, b"OK\t0\t0\t\t\n")]:
+            with patch("solving.subprocess.run", return_value=SimpleNamespace(
+                    stdout=data, returncode=status)), self.assertRaises(ValueError):
+                run(pkg("a"))
+
+    def test_queries(self):
+        a, b = pkg("a", provides="abi=3", groups="apps"), pkg("b", desc="useful")
+        repos = {"core": db(a, b)}
+        self.assertEqual(info(repos, ["core/b"]), [("core", b)])
+        self.assertEqual(search(repos, ["^ABI$", "apps"]), [("core", a)])
+        self.assertEqual(search(repos, ["use"]), [("core", b)])
+        with self.assertRaises(Refusal):
+            search(repos, ["["])
+
+    def test_complete_small_graphs(self):
+        # Every directed graph on three names, including self arcs. All
+        # target subsets must succeed and install exactly the reachable set.
+        labels = "abc"
+        for bits in range(512):
+            edges = {a: {b for j, b in enumerate(labels) if bits & (1 << (3*i+j))}
+                     for i, a in enumerate(labels)}
+            packages = [pkg(a, depends=" ".join(sorted(edges[a]))) for a in labels]
+            requests = [({}, dict(targets=[n for n, take in zip(labels, mask) if take]))
+                        for mask in product([False, True], repeat=3)]
+            answers = _batch({"core": db(*packages)}, requests)
+            for (_, request), plan in zip(requests, answers, strict=True):
+                self.assertNotIsInstance(plan, Refusal)
+                order = names(plan.install)
+                reach = {n: set(edges[n]) for n in labels}
+                for pivot in labels:
+                    for n in labels:
+                        if pivot in reach[n]:
+                            reach[n].update(reach[pivot])
+                want = set(request["targets"])
+                for root in request["targets"]:
+                    want.update(reach[root])
+                self.assertEqual(set(order), want)
+                for user in order:
+                    for dep in edges[user]:
+                        if user not in reach[dep]:
+                            self.assertLess(order.index(dep), order.index(user))
+
+
+if __name__ == "__main__":
+    main()
