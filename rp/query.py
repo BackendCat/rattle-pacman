@@ -344,14 +344,17 @@ def _query(args, packages, root, root_fd):
 
 
 def _archives(args):
-    aliases = {"pkgdesc": "DESC", "license": "LICENSE", "group": "GROUPS",
-               "depend": "DEPENDS", "optdepend": "OPTDEPENDS", "conflict": "CONFLICTS"}
+    # Unknown PKGINFO keys must not supply local database fields such as VALIDATION.
+    aliases = {"pkgdesc": "DESC", "arch": "ARCH", "url": "URL", "license": "LICENSE",
+               "group": "GROUPS", "depend": "DEPENDS", "optdepend": "OPTDEPENDS",
+               "conflict": "CONFLICTS", "provides": "PROVIDES", "replaces": "REPLACES",
+               "size": "SIZE", "packager": "PACKAGER", "builddate": "BUILDDATE"}
     prefix = os.path.join(str(args.root.resolve()), "") if args.root else "/"
     for filename in args.targets:
         path = Path(filename)
         p = read_archive(path)
         if args.info:
-            fields = {aliases.get(k, k.upper()): v for k, v in p.fields.items()}
+            fields = {aliases[k]: v for k, v in p.fields.items() if k in aliases}
             _info(replace(p, fields=fields), defaultdict(set), archive=path)
         if args.list:
             label = "" if args.quiet else p.name + " "

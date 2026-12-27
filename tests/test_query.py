@@ -1,11 +1,19 @@
 """Exercise the command line against small local databases in format 9."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import os
+import sys
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rp import query
+from rp.reader import Package
 
 CLI = Path(__file__).resolve().parents[1] / "rattle-pacman"
 
@@ -19,6 +27,26 @@ def _package(db, name, version, files, **extra):
     description = "".join(f"%{key}%\n{value}\n\n" for key, value in fields.items())
     (directory / "desc").write_text(description)
     (directory / "files").write_text("%FILES%\n" + "\n".join(files) + "\n\n")
+
+
+class Display(unittest.TestCase):
+    def test_archive_fields(self):
+        known = {"pkgdesc": ["demo"], "arch": ["any"], "depend": ["lib>=2"]}
+        extra = {"desc": ["other"], "ARCH": ["other"], "depends": ["older"], "validation": ["pgp"]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "demo.pkg.tar"
+            path.touch()
+            for fields in (known | extra, extra | known):
+                p = Package("demo", "1-1", (), fields=fields)
+                out = StringIO()
+                with self.subTest(fields=list(fields)), patch.object(query, "read_archive", return_value=p):
+                    with redirect_stdout(out):
+                        self.assertEqual(query.main(["-Qip", str(path)]), 0)
+                    rows = dict(line.split(": ", 1) for line in out.getvalue().splitlines() if line)
+                    self.assertEqual(rows["Validated By    "], "None")
+                    self.assertEqual(rows["Depends On      "], "lib>=2")
+                    self.assertEqual(rows["Architecture    "], "any")
+                    self.assertEqual(rows["Description     "], "demo")
 
 
 class QueryTests(unittest.TestCase):
