@@ -98,7 +98,7 @@ def _render(p, repo, args):
         return values.get(code, match[0])
 
     # Unknown codes and %% pass through. Do not rescan package text as a format.
-    return re.sub(r"%([a-zA-Z])", expand, args.print_format or "%l")
+    return re.sub(r"%([%a-zA-Z])", expand, args.print_format or "%l")
 
 
 def _installed(root):
