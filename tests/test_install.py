@@ -1,5 +1,7 @@
 """The CLI authenticates the plan in private before handing anything to placement."""
 import hashlib
+from io import StringIO
+import runpy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -83,6 +85,23 @@ class Offline(unittest.TestCase):
             recover.return_value = None
             retry()
             apply.assert_called_once_with(self.directory, [pair], dependencies=(), require_empty=True)
+
+    def test_resume_command_preserves_completion_status(self):
+        from placing.journal import result
+        cli = str(Path(__file__).resolve().parents[1] / "rattle-pacman")
+        argv = [cli, "install-empty", str(self.directory), "--resume", "--repo", "r=db",
+                "--packages", str(self.base), "--keyring", str(self.keyring), "demo"]
+        pair = self.archive, self.fields["SHA256SUM"][0]
+        for expected, messages in ((0, set()), (2, {"Skipped scriptlet"})):
+            with (self.subTest(status=expected), patch.object(sys, "argv", argv),
+                  patch.object(sys, "path", sys.path.copy()), patch("sys.stdout", StringIO()),
+                  patch("sys.stderr", StringIO()) as errors, patch("rp.sync._repositories", return_value={}),
+                  patch("solving.solve", return_value=self.plan), patch("rp.install._stage", return_value=pair),
+                  patch("placing.recover_empty", return_value=result(messages))):
+                with self.assertRaises(SystemExit) as exit_code:
+                    runpy.run_path(cli, run_name="__main__")
+                self.assertEqual(exit_code.exception.code, expected)
+                self.assertEqual("Skipped scriptlet" in errors.getvalue(), bool(messages))
 
     def test_staging_checks_the_archive_against_the_plan(self):
         Path(str(self.archive) + ".sig").write_bytes(b"fixture")
