@@ -142,6 +142,9 @@ class Recovery(unittest.TestCase):
                 apply(self.root, self.pkgs, require_empty=True)
             with self.assertRaisesRegex(OSError, "final root sync"):
                 recover_empty(self.root, self.pkgs, check_complete=True)
+            for retry, args in ((recover, ()), (recover_empty, (self.pkgs,))):
+                with self.subTest(retry=retry.__name__), self.assertRaisesRegex(OSError, "final root sync"):
+                    retry(self.root, *args)
         self.check(recover_empty(self.root, self.pkgs, check_complete=True))
 
     def test_lost_final_status(self):

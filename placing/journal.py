@@ -247,6 +247,8 @@ def resume(root, request=None, validate=None):
             pass
     action, = decide([("log", bool(log), record is not None, bool(stage))])
     if action == "Idle":
+        # The last writer may have stopped after unlinking the log, before syncing it.
+        os.fsync(root.fd)
         return None
     if action == "Discard":
         if validate:
