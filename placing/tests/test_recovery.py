@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from placing import apply, recover, recover_empty, Refusal, _identity
 from placing.common import LOG, STAGE, VERSION
+from placing.database import local
 from placing.journal import publish
 from placing.plan import prepare
 from placing.root import locked
@@ -158,6 +159,23 @@ class Recovery(unittest.TestCase):
         self.deny(apply, self.pkgs)
         file.unlink()
         self.deny(apply, self.pkgs)  # still owned in the database
+
+    def test_incomplete_file_list(self):
+        folder = self.root / ITEM
+        folder.mkdir(parents=True)
+        (self.root / VERSION).write_bytes(b"9\n")
+        (folder / "desc").write_bytes(b"%NAME%\nsample\n\n%VERSION%\n1-1\n\n")
+        files = folder / "files"
+        (self.root / "conf").write_bytes(b"edited")
+        with locked(self.root) as tree:
+            for data in (b"%FILES%\nconf", b"%FILES%\n", b"%FILES%\nconf\n\n%BACKUP%\n"):
+                files.write_bytes(data)
+                with self.subTest(data=data), self.assertRaisesRegex(Refusal, "Incomplete file list"):
+                    local(tree)
+            files.write_bytes(b"")
+            self.assertEqual(local(tree)["sample"].files, {})
+            files.write_bytes(b"%FILES%\nconf\n\n%BACKUP%\nconf\t(null)\n\n")
+            self.assertEqual(local(tree)["sample"].backups, {"conf": "(null)"})
 
     def test_version(self):
         for version in ("3@beta-1", "3!beta-1", "0:2+git~2-1.2", "%rc-1"):

@@ -54,7 +54,11 @@ def local(root):
         name = fields["NAME"][0]
         require(leaf == identity(name, fields["VERSION"][0]) and name not in packages,
                 f"Ambiguous local record {leaf!r}")
-        content = sections(root.read(folder + "/files"))
+        raw = root.read(folder + "/files")
+        content = sections(raw)
+        # A cut path or an empty BACKUP header can turn an edit into a plain removal.
+        require(not raw or raw.endswith(b"\n") and all(content.values()),
+                f"Incomplete file list at {folder!r}")
         require(set(content) <= {"FILES", "BACKUP"}, f"Unknown file list at {folder!r}")
         files = {}
         for item in content.get("FILES", []):
