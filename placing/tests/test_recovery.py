@@ -104,6 +104,22 @@ class Recovery(unittest.TestCase):
         self.assertEqual(os.readlink(self.root / "dir"), "/x")
         self.assertEqual(os.readlink(self.root / "file"), "/y")
 
+    def test_absolute_link_to_edited_backup(self):
+        backup = "backup = cfg\n"
+        apply(self.root, [archive(self.base / "first", [("cfg", "old")], extra=backup)])
+        (self.root / "cfg").write_text("edited")
+        entries = [("cfg", "new"), ("ref", (LINK, "/cfg"))]
+        apply(self.root, [archive(self.base / "second", entries, version="2-1", extra=backup)])
+        self.assertEqual((self.root / "cfg").read_text(), "edited")
+        self.assertEqual((self.root / "cfg.pacnew").read_text(), "new")
+        self.assertEqual(os.readlink(self.root / "ref"), "/cfg")
+
+    def test_absolute_link_to_file_being_removed(self):
+        apply(self.root, [archive(self.base / "first", [("file", "old")])])
+        entries = [("file", "new"), ("ref", (LINK, "/file"))]
+        update = archive(self.base / "second", entries, version="2-1")
+        self.deny(apply, [update], no_extract=["file"])
+
     def test_unpublished(self):
         self.commit()
         self.log.rename(self.stage / "manifest")

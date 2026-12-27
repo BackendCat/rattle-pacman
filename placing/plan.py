@@ -196,7 +196,9 @@ def prepare(root, archives, remove, dependencies, hold, skip, *, now=None):
                 continue
             # An ownership record survives no_extract, even for a missing
             # file. Inspect the retained entry without following links.
-            st = root.stat(target) if target in keep or target in kept_dirs else None
+            # An upgrade can also leave the active backup in place.
+            retained = target in keep or target in kept_dirs or (target in added and target not in plan.unlink)
+            st = root.stat(target) if retained else None
             require(st and (stat.S_ISDIR(st.st_mode) if target in kept_dirs else
                             stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)),
                     f"Absolute link has no image target at {path!r}")
