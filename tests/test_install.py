@@ -1,6 +1,7 @@
 """The CLI authenticates the plan in private before handing anything to placement."""
 import hashlib
 from io import StringIO
+import os
 import runpy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -36,6 +37,26 @@ class Offline(unittest.TestCase):
                 install.install_empty(self.plan, self.directory, self.base, self.keyring)
             apply.assert_not_called()
         self.assertFalse(list(self.directory.iterdir()))
+
+    def test_scratch_inside_image(self):
+        alias = self.base / "scratch"
+        alias.symlink_to(self.directory)
+        for tmp in (self.directory, alias):
+            with (self.subTest(tmp=tmp), patch.dict(os.environ, {"TMPDIR": str(tmp)}),
+                  patch("tempfile.tempdir", None)):
+                self.refuse("temporary directory")
+
+    def test_resume_scratch_below_image(self):
+        work = self.directory / "work"
+        work.mkdir()
+        with (patch.dict(os.environ, {"TMPDIR": str(work)}), patch("tempfile.tempdir", None),
+              self.assertRaisesRegex(ValueError, "temporary directory")):
+            install.install_empty(self.plan, self.directory, self.base, self.keyring, resume=True)
+
+    def test_scratch_fallback(self):
+        env = {"TMPDIR": str(self.base / "absent"), "TEMP": str(self.base), "TMP": str(self.directory)}
+        with patch.dict(os.environ, env):
+            self.assertEqual(install._scratch(self.directory), self.base.resolve())
 
     def test_bad_checksum(self):
         self.archive.write_bytes(b"changed")

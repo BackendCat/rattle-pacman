@@ -14,6 +14,20 @@ from .reader import _one, package
 from .sync import filename
 
 
+def _scratch(root):
+    # tempfile can write probes before it returns a directory. Check the
+    # candidates without writing, then use the checked path explicitly.
+    for folder in (os.getenv("TMPDIR"), os.getenv("TEMP"), os.getenv("TMP"),
+                   "/tmp", "/var/tmp", "/usr/tmp", "."):
+        if not folder or not os.path.isdir(folder) or not os.access(folder, os.W_OK | os.X_OK):
+            continue
+        tmp = Path(folder).resolve(strict=True)
+        if any(root.samefile(parent) for parent in (tmp, *tmp.parents)):
+            raise ValueError("Use a temporary directory outside the image")
+        return tmp
+    raise ValueError("No writable temporary directory")
+
+
 def _verify_signature(path, signature, keyring):
     # gpgv trusts every key in the named keyring. No user configuration or network.
     with TemporaryDirectory(dir=path.parent) as home:
@@ -93,7 +107,7 @@ def install_empty(plan, destination, folder, keyring, *, resume=False):
     if not keyring.is_file() or not keyring.stat().st_size:
         raise ValueError("expected a nonempty trusted public keyring")
     action = "Placed"
-    with TemporaryDirectory(prefix="rattle-pacman-") as work:
+    with TemporaryDirectory(dir=_scratch(root), prefix="rattle-pacman-") as work:
         stage = Path(work).resolve()
         archives = [_stage(p, folder, stage, keyring.resolve(strict=True)) for p in plan.install]
         result = None
