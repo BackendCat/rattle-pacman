@@ -1,6 +1,7 @@
 #!/bin/sh
 # Run from any directory with a bootstrapped Rattle checkout.
 set -eu
+unset CDPATH
 cd "$(dirname "$0")/.."
 if [ ! -x .cache/upstream/rattle/build/rattle ]; then
     echo "Expected a bootstrapped compiler at .cache/upstream/rattle/build/rattle. See README.md." >&2

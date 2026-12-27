@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+unset CDPATH
 cd "$(dirname "$0")/.."
 : "${TMPDIR:=/tmp}"
 export TMPDIR
