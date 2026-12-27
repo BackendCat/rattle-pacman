@@ -82,6 +82,22 @@ def untouched(base):
         os.close(fd)
 
 
+@contextmanager
+def refused(case):
+    """A broken decision program cannot demonstrate an input refusal."""
+    from placing import common
+
+    with case.assertRaises((common.Refusal, OSError)) as caught:
+        yield
+    error = caught.exception
+    if isinstance(error, common.DecisionError):
+        raise error
+    if isinstance(error, OSError) and error.filename:
+        program = os.environ.get("RP_DECIDE", Path(common.__file__).with_name("decide"))
+        if Path(error.filename) == Path(program):
+            raise error
+
+
 def archive(path, entries, *, name="sample", version="1-1", extra="", directory_mode=0o755,
             file_mode=0o644):
     # Always choose the file name ourselves. Only the metadata is hostile.
@@ -162,11 +178,8 @@ class Isolation(unittest.TestCase):
         return archive(path, entries, **meta)
 
     def deny(self, *packages, **kwargs):
-        with untouched(self.base):
-            with self.assertRaises((self.placer.Refusal, OSError)) as caught:
-                self.placer.apply(self.root, packages, **kwargs)
-            if isinstance(caught.exception, FileNotFoundError) and caught.exception.filename == os.environ.get("RP_DECIDE"):
-                raise caught.exception
+        with untouched(self.base), refused(self):
+            self.placer.apply(self.root, packages, **kwargs)
 
     def seed(self):
         source = self.pkg([("dir/", None), ("dir/guard", "old")], extra="backup = dir/guard\n")

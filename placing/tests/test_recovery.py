@@ -5,19 +5,21 @@ import lzma
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from placing import apply, recover, recover_empty, Refusal, _identity
-from placing.common import LOG, STAGE, VERSION
+from placing.common import DecisionError, LOG, STAGE, VERSION
 from placing.database import local
 from placing.journal import publish
 from placing.plan import prepare
 from placing.root import locked
-from test_isolation import archive, HARD, LINK, ITEM, untouched
+from test_isolation import archive, HARD, LINK, ITEM, refused, untouched
 
 
 class Recovery(unittest.TestCase):
@@ -46,9 +48,8 @@ class Recovery(unittest.TestCase):
         self.log.write_bytes(hashlib.sha256(body).hexdigest().encode() + b"\n" + body)
 
     def deny(self, function=recover_empty, *args, **kwargs):
-        with untouched(self.base):
-            with self.assertRaises((Refusal, OSError)):
-                function(self.root, *args, **kwargs)
+        with untouched(self.base), refused(self):
+            function(self.root, *args, **kwargs)
 
     def check(self, result):
         self.assertEqual(2, result.status)
@@ -59,6 +60,32 @@ class Recovery(unittest.TestCase):
         self.assertTrue((self.root / "lib/p").samefile(self.root / "lib/h"))
         self.assertEqual("p", os.readlink(self.root / "lib/l"))
         self.assertFalse(self.log.exists() or self.stage.exists())
+
+    def test_missing_decision_program(self):
+        for custom in (False, True):
+            with self.subTest(custom=custom), patch.dict(os.environ):
+                os.environ.pop("RP_DECIDE", None)
+                program = Path(__file__).resolve().parents[1] / "decide"
+                if custom:
+                    program = self.base / "missing"
+                    os.environ["RP_DECIDE"] = str(program)
+                error = FileNotFoundError(2, "Missing decision program", program)
+                with patch("placing.common.subprocess.run", side_effect=error):
+                    with self.assertRaises(FileNotFoundError):
+                        self.deny(recover)
+
+    def test_decision_timeout(self):
+        with patch("placing.common.subprocess.run", side_effect=subprocess.TimeoutExpired("decide", 60)):
+            with self.assertRaisesRegex(DecisionError, "decision timed out"):
+                self.deny(recover)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_decision_failure_is_not_an_input_refusal(self):
+        for code, output in ((1, "Idle\n.\n"), (0, "Idle\n")):
+            result = subprocess.CompletedProcess(["decide"], code, output)
+            with patch("placing.common.subprocess.run", return_value=result):
+                with self.assertRaisesRegex(DecisionError, "decision failed"):
+                    self.deny(recover)
 
     def test_unpublished(self):
         self.commit()

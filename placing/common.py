@@ -16,6 +16,10 @@ class Refusal(ValueError):
     """The operation cannot continue safely."""
 
 
+class DecisionError(Refusal):
+    """The decision program did not supply a usable reply."""
+
+
 def require(condition, message):
     if not condition:
         raise Refusal(message)
@@ -78,12 +82,16 @@ class Result:
 
 def decide(rows):
     program = Path(os.environ.get("RP_DECIDE", Path(__file__).with_name("decide")))
-    require(program.is_absolute(), "Set RP_DECIDE to an absolute path")
+    if not program.is_absolute():
+        raise DecisionError("Set RP_DECIDE to an absolute path")
     text = "".join(op + " " + " ".join(str(int(n)) for n in numbers) + "\n"
                    for op, *numbers in rows)
-    result = subprocess.run([program], input=text + ".\n", capture_output=True,
-                            encoding="ascii", timeout=60)
+    try:
+        result = subprocess.run([program], input=text + ".\n", capture_output=True,
+                                encoding="ascii", timeout=60)
+    except subprocess.TimeoutExpired as exc:
+        raise DecisionError("The placement decision timed out") from exc
     lines = result.stdout.splitlines()
-    require(result.returncode == 0 and len(lines) == len(rows) + 1 and lines[-1] == ".",
-            "The placement decision failed or returned an incomplete answer")
+    if result.returncode or len(lines) != len(rows) + 1 or lines[-1] != ".":
+        raise DecisionError("The placement decision failed or returned an incomplete answer")
     return lines[:-1]
