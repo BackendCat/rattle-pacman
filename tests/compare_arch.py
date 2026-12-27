@@ -51,7 +51,7 @@ def run(*command, data=None):
 
 
 def database(path):
-    result = {}
+    result, lists = {}, {}
     with tarfile.open(path) as tar:
         for member in tar:
             if not member.isfile():
@@ -73,10 +73,15 @@ def database(path):
             else:
                 equal(directory, kind, 'files')
                 equal(directory, raw[:8], b'%FILES%\n')
-                name = directory.rsplit('-', 2)[0]
-                equal(name, 'FILES' in result[name], False)
+                equal(directory, directory in lists, False)
                 values = raw[8:].decode().removesuffix('\n')
-                result[name]['FILES'] = values.split('\n') if values else []
+                lists[directory] = values.split('\n') if values else []
+    for directory, values in lists.items():
+        name = directory.rsplit('-', 2)[0]
+        equal(directory, name in result, True)
+        equal(directory, directory, name + '-' + result[name]['VERSION'][0])
+        equal(name, 'FILES' in result[name], False)
+        result[name]['FILES'] = values
     return result
 
 
