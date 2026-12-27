@@ -30,7 +30,10 @@ def recover_empty(root, archives, *, dependencies=(), check_complete=False):
     with locked(root) as tree:
         validate = EmptyInstall(tree, archives, options)
         if check_complete and not tree.stat(LOG) and not tree.stat(STAGE) and tree.names(""):
-            return result(validate.complete())
+            messages = validate.complete()
+            # The last attempt may have failed syncing the log removal.
+            os.fsync(tree.fd)
+            return result(messages)
         return resume(tree, _identity(archives, options), validate)
 
 

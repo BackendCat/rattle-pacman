@@ -112,6 +112,22 @@ class Recovery(unittest.TestCase):
         self.assertEqual([], list(self.root.iterdir()))
         self.check(apply(self.root, self.pkgs, require_empty=True))
 
+    def test_retry_final_sync(self):
+        sync = os.fsync
+
+        def fail_after_unlink(fd):
+            if (os.path.samestat(os.fstat(fd), self.root.stat()) and (self.root / VERSION).exists()
+                    and not self.stage.exists() and not self.log.exists()):
+                raise OSError(5, "final root sync failed")
+            return sync(fd)
+
+        with patch("os.fsync", side_effect=fail_after_unlink):
+            with self.assertRaisesRegex(OSError, "final root sync"):
+                apply(self.root, self.pkgs, require_empty=True)
+            with self.assertRaisesRegex(OSError, "final root sync"):
+                recover_empty(self.root, self.pkgs, check_complete=True)
+        self.check(recover_empty(self.root, self.pkgs, check_complete=True))
+
     def test_lost_final_status(self):
         expected = apply(self.root, self.pkgs, require_empty=True)
         self.assertIsNone(recover_empty(self.root, self.pkgs))
