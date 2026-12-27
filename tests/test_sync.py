@@ -12,11 +12,20 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rp.reader import Package
-from rp.sync import _information, _render, filename
+from rp.sync import _arguments, _information, _render, filename
 from solving import Refusal, search
 
 
 class Sync(unittest.TestCase):
+    def test_empty_directory_arguments(self):
+        common = ["--repo", "test=db"]
+        for install, args in ((False, ["--root", "", "-Sup"]),
+                              (True, ["", "--packages", "pkg", "--keyring", "ring", "app"])):
+            with self.subTest(install=install), redirect_stderr(StringIO()) as errors:
+                with self.assertRaises(SystemExit):
+                    _arguments(common + args, install)
+                self.assertIn("expected a directory", errors.getvalue())
+
     def test_keep_successes(self):
         p = Package("pen", "1-1", ())
         with redirect_stderr(StringIO()) as errors:

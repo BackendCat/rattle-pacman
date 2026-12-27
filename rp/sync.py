@@ -28,13 +28,13 @@ def _arguments(argv, install):
                         help="read a local sync database, in the order given")
     parser.add_argument("--packages", type=_directory, required=install, help="local archive directory")
     if install:
-        parser.add_argument("destination", type=Path)
+        parser.add_argument("destination", type=query._path)
         parser.add_argument("--resume", action="store_true",
                             help="retry an interrupted install in the same private, originally empty root")
         parser.add_argument("--keyring", type=Path, required=True, help="trusted public keys for gpgv")
     else:
         parser.add_argument("-S", "--sync", action="store_true", required=True)
-        parser.add_argument("-r", "--root", type=Path, help="installed state, default empty")
+        parser.add_argument("-r", "--root", type=query._path, help="installed state, default empty")
         action = parser.add_mutually_exclusive_group(required=True)
         action.add_argument("-i", "--info", action="store_true")
         action.add_argument("-s", "--search", action="store_true")
