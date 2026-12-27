@@ -30,6 +30,14 @@ def _package(db, name, version, files, **extra):
 
 
 class Display(unittest.TestCase):
+    def test_excessive_size(self):
+        huge = "9" * 400
+        for value, basis in ((huge, None), (huge, 1), (1, huge)):
+            with self.subTest(basis=basis), self.assertRaisesRegex(ValueError, "size out of range"):
+                query._size(value, basis)
+        self.assertEqual(query._size("2049"), "2.00 KiB")
+        self.assertEqual(query._size("2049", 1), "2049.00 B")
+
     def test_archive_fields(self):
         known = {"pkgdesc": ["demo"], "arch": ["any"], "depend": ["lib>=2"]}
         extra = {"desc": ["other"], "ARCH": ["other"], "depends": ["older"], "validation": ["pgp"]}

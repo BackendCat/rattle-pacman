@@ -90,6 +90,8 @@ def _size(value, basis=None):
     # The reference switches units only above 2048 of the smaller unit.
     size = int(value)
     basis = size if basis is None else int(basis)
+    if not (0 <= size <= 2048 << 60 and 0 <= basis <= 2048 << 60):
+        raise ValueError("installed size out of range")
     for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"):
         if basis <= 2048:
             return f"{size:.2f} {unit}"
