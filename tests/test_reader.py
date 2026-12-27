@@ -77,6 +77,17 @@ class Reading(unittest.TestCase):
         self.assertEqual(p.backup, {"etc/demo": None})
         self.assertEqual(p.defaults[".PKGINFO"].attributes["type"], "file")
 
+    def test_metadata_is_not_placed_as_payload(self):
+        from placing.archive import package
+        meta = {".PKGINFO": INFO + b"size = 1\n", ".BUILDINFO": BUILD,
+                ".MTREE": gzip.compress(b"#mtree\n"), ".INSTALL": b"", ".CHANGELOG": b"text"}
+        path = archive(self.path, [*meta.items(), ("etc/demo", b"x")])
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        staged, _ = package(path, digest, set(), 4096)
+        self.assertEqual(reader.package(path).files, ("etc/demo",))
+        self.assertEqual(set(staged.files), {"etc/demo"})
+        self.assertEqual(set(staged.meta), set(meta))
+
     def test_invalid_metadata(self):
         self.assertEqual(reader.package(archive(self.path, [(".PKGINFO", INFO)])).name, "demo")
         rows = [
