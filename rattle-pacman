@@ -8,6 +8,8 @@ from rp import engine, query
 
 
 def main(argv):
+    if sys.stdout is None and argv[:1] != ["satisfies"]:
+        raise ValueError("standard output is closed")
     if argv[:1] == ["vercmp"] and len(argv) == 3:
         print(engine.compare_many([argv[1:]])[0])
         return 0

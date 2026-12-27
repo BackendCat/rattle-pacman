@@ -93,6 +93,18 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(result.returncode, status, result.stderr)
         return result.stdout, result.stderr
 
+    def test_closed_standard_output(self):
+        def closed(*args):
+            return subprocess.run([CLI, *args], capture_output=True, timeout=10,
+                                  preexec_fn=lambda: os.close(1))
+
+        for args in (("--help",), ("--root", self.root, "-Q")):
+            with self.subTest(args=args):
+                result = closed(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"standard output", result.stderr)
+        self.assertEqual(closed("satisfies", "alpha", "alpha").returncode, 0)
+
     def test_vercmp_command(self):
         for a, b, sign in (("1:0", "2:0", -1), ("1:2.0-1", "9.0-4", 1),
                            ("1.0", "1.0-8", 0), ("1.0-3", "1.0-8", -1)):
