@@ -10,8 +10,8 @@ fn manifest(data: &[u8]) -> Option<Vec<u8>> {
     let mut output = vec![b'+'];
     let mut defaults = Vec::new();
     for line in data.strip_prefix(b"#mtree\n")?.split(|&b| b == 10) {
-        if line.is_empty() || line.starts_with(b"#") { continue; }
         if line.len() > 65536 { return None; }
+        if line.is_empty() || line.starts_with(b"#") { continue; }
         let words = mtree::words(line);
         let (name, rest) = words.split_first()?;
         let unset = name == b"/unset";

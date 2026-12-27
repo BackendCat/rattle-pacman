@@ -104,6 +104,12 @@ class Reading(unittest.TestCase):
             with self.subTest(case=i), self.assertRaises(ValueError):
                 list(members(self.path, lambda e: True, reader.LIMIT, reader.TOTAL))
 
+    def test_mtree_comment_limit(self):
+        comment = b"#mtree\n#" + b"x" * 65535
+        self.assertEqual(reader.mtree(gzip.compress(comment + b"\n")), {})
+        with self.assertRaisesRegex(ValueError, "oversized mtree record"):
+            reader.mtree(gzip.compress(comment + b"x\n"))
+
     def test_mtree_escapes_and_unset(self):
         raw = (b"#mtree\n/set type=file mode=600\n/unset mode\n"
                b"./a\\040b size=1\n./c type=link link=../a\\040b\n")
