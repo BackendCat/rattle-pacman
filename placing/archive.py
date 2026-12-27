@@ -1,5 +1,6 @@
 """Read authenticated archive bytes. No tar extraction API is used."""
 import base64
+import bz2
 import hashlib
 import io
 import os
@@ -56,12 +57,25 @@ def parse(data):
 
 @contextmanager
 def stream(raw):
-    if not raw.startswith(b"\x28\xb5\x2f\xfd"):
+    # tarfile's streaming decompressor can stop after the first compressed
+    # stream, even in the middle of a valid tar. Decode the checked bytes
+    # once and drain the decoder before accepting the inventory.
+    if raw.startswith(b"\x28\xb5\x2f\xfd"):
+        cmd = ["/usr/bin/zstd", "-dcq", "--memory=128MB"]
+    elif raw.startswith(b"\xfd7zXZ\x00"):
+        cmd = ["/usr/bin/xz", "-dcq"]
+    elif raw.startswith(b"\x1f\x8b"):
+        cmd = ["/usr/bin/gzip", "-dcq"]
+    elif raw.startswith(b"BZh"):
+        with bz2.BZ2File(io.BytesIO(raw)) as source:
+            yield source
+            while source.read(1 << 20):
+                pass
+        return
+    else:
         yield io.BytesIO(raw)
         return
-    # Python before 3.14 lacks zstd. Feed the exact bytes just hashed, never
-    # reopen a caller-supplied pathname after checking it.
-    with subprocess.Popen(["/usr/bin/zstd", "-dcq", "--memory=128MB"],
+    with subprocess.Popen(cmd,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           env={"PATH": "/usr/bin:/bin"}) as proc:
         def feed():
@@ -77,7 +91,7 @@ def stream(raw):
             yield proc.stdout
             while proc.stdout.read(1 << 20):
                 pass
-            require(proc.wait(timeout=30) == 0, "The zstd stream is incomplete")
+            require(proc.wait(timeout=30) == 0, "The compressed stream is incomplete")
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -144,7 +158,7 @@ def package(path, expected, messages, remaining):
     require(hashlib.sha256(raw).hexdigest() == expected, "Archive differs from the verified SHA-256")
     files, meta = {}, {}
     try:
-        with stream(raw) as data, tarfile.open(fileobj=data, mode="r|*") as tar:
+        with stream(raw) as data, tarfile.open(fileobj=data, mode="r|") as tar:
             for m in tar:
                 key = payload(m.name)
                 require(key not in files and key not in meta, f"Duplicate archive member {key!r}")
