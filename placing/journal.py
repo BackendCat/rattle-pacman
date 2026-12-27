@@ -287,5 +287,5 @@ def resume(root, request=None, validate=None):
 
 def result(messages):
     if messages:
-        return Result(2, ("Installation unfinished. Some actions were skipped.", *sorted(messages)))
+        return Result(2, ("File changes committed. Some actions were skipped.", *sorted(messages)))
     return Result(0, ())

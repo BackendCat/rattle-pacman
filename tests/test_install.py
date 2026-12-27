@@ -102,6 +102,9 @@ class Offline(unittest.TestCase):
                     runpy.run_path(cli, run_name="__main__")
                 self.assertEqual(exit_code.exception.code, expected)
                 self.assertEqual("Skipped scriptlet" in errors.getvalue(), bool(messages))
+                if messages:
+                    self.assertEqual(errors.getvalue().splitlines()[0],
+                                     "File changes committed. Some actions were skipped.")
 
     def test_staging_checks_the_archive_against_the_plan(self):
         Path(str(self.archive) + ".sig").write_bytes(b"fixture")
