@@ -11,6 +11,7 @@ import tarfile
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
+from decimal import Context, Decimal, DecimalException, ROUND_DOWN
 from pathlib import Path
 
 from .common import Entry, Refusal, check, payload, require
@@ -99,9 +100,16 @@ def stream(raw):
 
 
 def member(tar, m, messages):
-    require(0 <= m.uid < 2**32 - 1 and 0 <= m.gid < 2**32 - 1 and
-            0 <= m.mtime < 2**33, f"Invalid owner or time at {m.name!r}")
-    entry = Entry(mode=m.mode & 0o7777, uid=m.uid, gid=m.gid, ns=int(m.mtime * 10**9))
+    try:
+        # tarfile converts decimal PAX times to float. All permitted times
+        # fit in 19 decimal digits of nanoseconds. Drop only finer digits.
+        stamp = Decimal(m.pax_headers.get("mtime", m.mtime))
+        require(0 <= m.uid < 2**32 - 1 and 0 <= m.gid < 2**32 - 1 and
+                stamp.is_finite() and 0 <= stamp < 2**33, f"Invalid owner or time at {m.name!r}")
+        ns = int(stamp.scaleb(9, context=Context(prec=19, rounding=ROUND_DOWN)))
+    except DecimalException as exc:
+        raise Refusal(f"Invalid time at {m.name!r}") from exc
+    entry = Entry(mode=m.mode & 0o7777, uid=m.uid, gid=m.gid, ns=ns)
     if m.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and m.sparse is None:
         entry.data = tar.extractfile(m).read()
         require(len(entry.data) == m.size, "Truncated file")

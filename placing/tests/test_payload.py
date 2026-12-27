@@ -3,6 +3,7 @@ import bz2
 import gzip
 import hashlib
 import lzma
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from placing import Refusal
 from placing.archive import package
 from placing.database import records
+from placing.journal import _stage_file
 from test_isolation import archive
 
 
@@ -38,6 +40,20 @@ class Payload(unittest.TestCase):
                     self.assertEqual({x: e.data for x, e in pkg.files.items()}, {"one": b"A", "two": b"B"})
                     record = dict(records(pkg, False, 0, set()))["files"]
                     self.assertEqual(record.data, b"%FILES%\none\ntwo\n\n")
+
+    def test_pax_nanoseconds(self):
+        for i, (fraction, nanos) in enumerate((("000000001", 1), ("123456789", 123456789),
+                                                ("999999999999999999999", 999999999))):
+            with self.subTest(fraction=fraction):
+                archive(self.path, [("a", {"mtime": "1710000001." + fraction})])
+                entry = self.read(self.path.read_bytes()).files["a"]
+                slot = f"file{i}"
+                fd = os.open(self.path.parent, os.O_DIRECTORY)
+                try:
+                    _stage_file(fd, slot, "a", entry, set())
+                finally:
+                    os.close(fd)
+                self.assertEqual((self.path.parent / slot).stat().st_mtime_ns, 1710000001000000000 + nanos)
 
     def test_late_errors(self):
         for encode in (gzip.compress, lzma.compress):
