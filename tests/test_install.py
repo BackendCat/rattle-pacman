@@ -84,6 +84,12 @@ class Offline(unittest.TestCase):
             retry()
             apply.assert_called_once_with(self.directory, [pair], dependencies=(), require_empty=True)
 
+    def test_staging_checks_the_archive_against_the_plan(self):
+        Path(str(self.archive) + ".sig").write_bytes(b"fixture")
+        archive = Package("demo", "1-1", (), fields={"arch": ["any"], "depend": ["lib"]})
+        with patch("rp.install._verify_signature"), patch("rp.install.package", return_value=archive):
+            self.refuse("disagrees with repository DEPENDS")
+
     def test_signed_metadata_must_match(self):
         q = Package("demo", "1-1", (), fields={"arch": ["any"]})
         install._check_fields(self.p, q)
