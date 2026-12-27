@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rp import engine, reader
+from rp.archive import members
 
 INFO = b"pkgname = demo\npkgver = 1:2-3\narch = any\nbackup = etc/demo\n"
 BUILD = b"format = 2\npkgname = demo\npkgver = 1:2-3\npkgarch = any\n"
@@ -77,6 +78,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(p.defaults[".PKGINFO"].attributes["type"], "file")
 
     def test_invalid_metadata(self):
+        self.assertEqual(reader.package(archive(self.path, [(".PKGINFO", INFO)])).name, "demo")
         rows = [
             [(".PKGINFO", INFO), (".PKGINFO", INFO)],
             [(".PKGINFO", INFO + b"pkgname = bad\n")],
@@ -100,7 +102,7 @@ class Reading(unittest.TestCase):
                                   raw[:3] + b"x" + raw[4:])):
             self.path.write_bytes(data)
             with self.subTest(case=i), self.assertRaises(ValueError):
-                reader.package(self.path)
+                list(members(self.path, lambda e: True, reader.LIMIT, reader.TOTAL))
 
     def test_mtree_escapes_and_unset(self):
         raw = (b"#mtree\n/set type=file mode=600\n/unset mode\n"
