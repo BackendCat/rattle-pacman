@@ -21,7 +21,7 @@ pub struct Request {
     pub needed: bool,
     pub strict: bool,
     pub targets: Vec<String>,
-    pub ignore: Vec<Vec<u8>>,
+    pub ignore: HashSet<Vec<u8>>,
     pub ignore_groups: Vec<Vec<u8>>,
 }
 
@@ -120,13 +120,15 @@ impl Catalog {
     }
 
     fn choose(&self, r: &Relation, repo: Option<&str>, request: &Request,
-              explicit: bool, installed: &Index) -> Answer<Option<usize>> {
+              selection: Option<&Selection>, installed: &Index) -> Answer<Option<usize>> {
         let mut alternatives = Vec::new();
         let mut seen = HashSet::new();
         for id in self.sync.matching(&self.packages, r) {
             let p = &self.packages[id];
             if repo.is_some() && repo != Some(&p.repo) { continue; }
-            if !explicit && p.ignored(request) { continue; }
+            if let Some(selected) = selection {
+                if !selected.allows(id, p, request) { continue; }
+            }
             if p.literal(r) { return Ok(Some(id)); }
             if seen.insert(p.name()) { alternatives.push(id); }
         }
@@ -143,7 +145,9 @@ impl Catalog {
         Ok(alternatives.first().copied())
     }
 
-    fn targets(&self, request: &Request, installed: &Index) -> Answer<Vec<usize>> {
+    fn targets(&self, request: &Request, installed: &Index)
+        -> Answer<(Vec<usize>, HashSet<Vec<u8>>)> {
+        let mut keep = HashSet::new();
         let mut result = Vec::new();
         let mut seen = HashMap::new();
         for target in &request.targets {
@@ -153,7 +157,8 @@ impl Catalog {
             };
             let r = parse(expr.as_bytes())?;
             let mut choices = Vec::new();
-            if let Some(id) = self.choose(&r, repo, request, true, installed)? {
+            let direct = self.choose(&r, repo, request, None, installed)?;
+            if let Some(id) = direct {
                 choices.push(id);
             } else if let Some(members) = self.groups.get(expr.as_bytes()) {
                 let mut grouped = HashSet::new();
@@ -167,26 +172,32 @@ impl Catalog {
             if choices.is_empty() { return Err(format!("target not found: {}", target)); }
             for id in choices {
                 let pkg = &self.packages[id];
-                if let Some(old) = seen.insert(pkg.name(), id) {
+                let previous = seen.insert(pkg.name(), id);
+                if let Some(old) = previous {
                     if old != id { return Err(format!("conflicting targets for {}", pkg.name())); }
-                    continue;
+                } else {
+                    result.push(id);
                 }
-                if request.needed {
-                    if let Some(old) = installed.names.get(&pkg.row.name) {
-                        if matches!(compare(&self.packages[old[0]].row.version, &pkg.row.version),
-                                    Sign::Equal) { continue; }
+                if !request.needed { continue; }
+                if let Some(old) = installed.names.get(&pkg.row.name) {
+                    let local = &self.packages[old[0]];
+                    if previous.is_none() && matches!(compare(&local.row.version, &pkg.row.version),
+                                                      Sign::Equal) {
+                        keep.insert(pkg.row.name.clone());
                     }
+                    // An equal version may lack one of several requested provisions.
+                    if direct.is_some() && !local.offers(&r) { keep.remove(&pkg.row.name); }
                 }
-                result.push(id);
             }
         }
-        Ok(result)
+        Ok((result, keep))
     }
 
     fn upgrades(&self, request: &Request, selected: &mut Selection) -> Answer<()> {
         for old in self.base..self.packages.len() {
             let p = &self.packages[old];
-            if p.ignored(request) || selected.index.names.contains_key(&p.row.name) { continue; }
+            if p.ignored(request) || selected.targets.contains_key(&p.row.name)
+                || selected.index.names.contains_key(&p.row.name) { continue; }
             let same = self.sync.names.get(&p.row.name).map(|ids| ids[0]);
             let mut replacement_repo = None;
             for &id in self.replacements.get(&p.row.name).into_iter().flatten() {
@@ -197,7 +208,8 @@ impl Catalog {
                 if let Some(repo) = replacement_repo {
                     if repo != &candidate.repo { break; }
                 }
-                if !candidate.ignored(request) && candidate.replaces.iter().any(|r| p.literal(r)) {
+                if selected.allows(id, candidate, request)
+                    && candidate.replaces.iter().any(|r| p.literal(r)) {
                     replacement_repo = Some(&candidate.repo);
                     selected.select(self, id)?;
                     selected.retired.insert(old);
@@ -215,15 +227,22 @@ impl Catalog {
         Ok(())
     }
 
-    pub fn solve(&self, request: &Request) -> Answer<Plan> {
+    pub fn solve(&self, mut request: Request) -> Answer<Plan> {
         let mut installed = Index::default();
         for id in self.base..self.packages.len() {
-            installed.add(id, &self.packages[id]);
+            let local = &self.packages[id];
+            installed.add(id, local);
+            // A new version can leave a held group. Protect the installed name too.
+            if local.ignored(&request) { request.ignore.insert(local.row.name.clone()); }
         }
         let mut selected = Selection::default();
-        let explicit = self.targets(request, &installed)?;
-        for &id in &explicit { selected.select(self, id)?; }
-        if request.upgrade { self.upgrades(request, &mut selected)?; }
+        let (targets, keep) = self.targets(&request, &installed)?;
+        for &id in &targets {
+            let pkg = &self.packages[id];
+            selected.targets.insert(pkg.row.name.clone(), id);
+            if !keep.contains(&pkg.row.name) { selected.select(self, id)?; }
+        }
+        if request.upgrade { self.upgrades(&request, &mut selected)?; }
 
         // Resolve roots in request order. Explicit providers take priority.
         let roots = selected.ids.clone();
@@ -244,7 +263,7 @@ impl Catalog {
                 let provider = if let Some(&found) = matches.first() {
                     found
                 } else {
-                    self.choose(r, None, request, false, &installed)?
+                    self.choose(r, None, &request, Some(&selected), &installed)?
                         .ok_or_else(|| format!("missing dependency {} required by {}",
                                              text(&user.row.depends[i]), user.name()))?
                 };
@@ -256,18 +275,28 @@ impl Catalog {
             }
         }
         selected.ids = discovered;
+        let explicit = targets.into_iter().filter(|id| visited.contains(id)).collect();
         selected.finish(self, explicit)
     }
 }
 
 #[derive(Default)]
 struct Selection {
+    targets: HashMap<Vec<u8>, usize>,
     index: Index,
     ids: Vec<usize>,
     retired: HashSet<usize>,
 }
 
 impl Selection {
+    // Even a skipped target fixes the exact build if another root needs it.
+    fn allows(&self, id: usize, pkg: &Package, request: &Request) -> bool {
+        match self.targets.get(&pkg.row.name) {
+            Some(&chosen) => chosen == id,
+            None => !pkg.ignored(request),
+        }
+    }
+
     fn select(&mut self, db: &Catalog, id: usize) -> Answer<()> {
         let p = &db.packages[id];
         if let Some(v) = self.index.names.get(&p.row.name) {

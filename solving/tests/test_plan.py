@@ -34,6 +34,47 @@ class Solver(TestCase):
         self.assertFalse(run(a, b, c, installed=[a, b, c], needed=True).install)
         self.assertEqual(run(a, b, c, installed=[c]).install, (b, a))
 
+    def test_needed_preserves_explicit_targets(self):
+        old, new = pkg("tool"), pkg("tool", "2-1")
+        repos = {"fast": db(new, pkg("app", depends="tool>=2")), "stable": db(old)}
+        targets = ["stable/tool=1-1"]
+        plan = solve(repos, db(old), targets, upgrade=True, needed=True)
+        self.assertEqual((plan.install, plan.remove), ((), ()))
+        with self.assertRaisesRegex(Refusal, "missing dependency tool>=2"):
+            solve(repos, db(old), targets + ["app"], needed=True)
+        plan = run(old, pkg("other", replaces="tool"), installed=[old],
+                   targets=["tool"], upgrade=True, needed=True)
+        self.assertEqual((plan.install, plan.remove), ((), ()))
+
+    def test_needed_checks_every_requested_provision(self):
+        new, old = pkg("b", provides="abi=2"), pkg("b")
+        for targets in (["abi>=2"], ["b", "abi>=2"], ["abi>=2", "b"]):
+            plan = run(new, installed=[old], targets=targets, needed=True)
+            self.assertEqual((plan.install, plan.remove, plan.dependencies), ((new,), (old,), ()))
+        self.assertFalse(run(new, installed=[new], targets=["abi>=2"], needed=True).install)
+
+    def test_needed_can_use_the_requested_build_for_a_dependency(self):
+        app = pkg("app", depends="abi>=2")
+        old, new = pkg("b"), pkg("b", provides="abi=2")
+        plan = run(app, new, installed=[old], targets=["b", "app"], needed=True)
+        self.assertEqual((plan.install, plan.remove, plan.dependencies), ((new, app), (old,), ()))
+
+    def test_needed_keeps_provider_priority_and_strict_ties(self):
+        app, abi = pkg("app", depends="abi"), pkg("abi")
+        b, c = pkg("b", provides="abi"), pkg("c", provides="abi")
+        options = dict(installed=[pkg("b"), pkg("c")], targets=["b", "c", "app"],
+                       needed=True, strict_providers=True)
+        with self.assertRaisesRegex(Refusal, "ambiguous provider for abi: b, c"):
+            run(b, c, app, **options)
+        self.assertEqual(run(b, c, app, abi, **options).install, (abi, app))
+
+    def test_needed_allows_the_requested_build_to_replace_another_name(self):
+        app = pkg("app", depends="abi")
+        a, old = pkg("a"), pkg("b")
+        new = pkg("b", provides="abi", replaces="a", conflicts="a")
+        plan = run(app, new, installed=[a, old], targets=["b", "app"], needed=True, upgrade=True)
+        self.assertEqual((plan.install, plan.remove, plan.dependencies), ((new, app), (a, old), ()))
+
     def test_providers(self):
         a = pkg("a", depends="abi>=2")
         b, c = pkg("b", provides="abi=3"), pkg("c", provides="abi=2")
@@ -94,6 +135,26 @@ class Solver(TestCase):
             self.assertEqual(plan.install, (c,))
             self.assertEqual(plan.remove, (old[2],))
         self.assertEqual(run(a, b, c, targets=["hold"], ignore=["*"]).install, (b,))
+
+    def test_installed_group_hold_applies_to_indirect_choices(self):
+        old = pkg("b", groups="hold")
+        new = pkg("b", "2-1", replaces="a")
+        user = pkg("user", depends="b>=2")
+        options = dict(installed=[old], ignore_groups=["hold"])
+        with self.assertRaisesRegex(Refusal, "missing dependency b>=2"):
+            run(user, new, targets=["user"], **options)
+        plan = run(new, installed=[pkg("a"), old], ignore_groups=["hold"], targets=[], upgrade=True)
+        self.assertEqual((plan.install, plan.remove), ((), ()))
+        plan = run(user, new, targets=["user", "b"], **options)
+        self.assertEqual((plan.install, plan.remove), ((new, user), (old,)))
+
+    def test_explicit_replacement_overrides_its_own_hold(self):
+        a, old = pkg("a"), pkg("b", groups="hold")
+        new = pkg("b", "2-1", replaces="a", conflicts="a")
+        plan = run(new, installed=[a, old], targets=["b"], ignore_groups=["hold"], upgrade=True)
+        self.assertEqual((plan.install, plan.remove), ((new,), (a, old)))
+        with self.assertRaisesRegex(Refusal, "conflict"):
+            run(new, installed=[a, old], targets=["b"], ignore=["a"], upgrade=True)
 
     def test_replacement(self):
         old = pkg("old")

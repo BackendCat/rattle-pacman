@@ -63,11 +63,12 @@ fn main() {
                 let request = Request {
                     targets: f[4].split_whitespace().map(String::from).collect(),
                     upgrade: f[1].contains('u'), strict: f[1].contains('s'),
-                    needed: f[1].contains('n'), ignore: values(f[2]), ignore_groups: values(f[3]),
+                    needed: f[1].contains('n'), ignore: values(f[2]).into_iter().collect(),
+                    ignore_groups: values(f[3]),
                 };
                 let result = match error.take() {
                     Some(e) => Err(e),
-                    None => db.solve(&request),
+                    None => db.solve(request),
                 };
                 match result {
                     Ok(plan) => writeln!(out, "{}", output(plan)).unwrap(),
