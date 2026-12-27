@@ -22,6 +22,7 @@ import tarfile
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 CLI = HERE.parent / 'rattle-pacman'
@@ -300,11 +301,13 @@ def check_tree(raw, actual):
     return count
 
 
-def check_archive(root, path, pacman, reader, reference=None):
+def check_archive(root, path, pacman, reader, reference=None, *, identity=None):
     fields = key_values(metadata(path, '.PKGINFO'))
     build = key_values(metadata(path, '.BUILDINFO'))
     name, = fields['pkgname']
     version, = fields['pkgver']
+    if identity is not None:
+        equal('snapshot identity', (name, version), identity)
     output = run(*pacman, '--upgrade', '--print', '--nodeps', '--nodeps',
                  '--print-format', '\t'.join('%' + c for c in PKG_FORMAT), path)
     for key, value in zip(PKG_KEYS, output.rstrip(b'\n').split(b'\t'), strict=True):
@@ -355,7 +358,7 @@ def check_packages(mode, root, pacman, reader, targets, rows, lists):
             continue
         row = rows[name]
         filename, = row['FILENAME']
-        if not re.fullmatch(r'[a-zA-Z0-9+_.@:~-]+\.pkg\.tar\.(?:zst|xz)', filename):
+        if not re.fullmatch(r'[a-zA-Z0-9_@+][!-.0-~]*\.pkg\.tar\.(?:zst|xz)', filename):
             raise ValueError(f'Unexpected package filename {filename!r}')
         with tempfile.TemporaryDirectory(dir=root) as temp:
             directory = sample if name in SAMPLES else Path(temp)
@@ -363,8 +366,10 @@ def check_packages(mode, root, pacman, reader, targets, rows, lists):
                 directory = root / 'cache'
             path = directory / filename
             try:
-                fetch(f'{MIRROR}/{repo}/os/x86_64/{filename}', path, row['SHA256SUM'][0])
-                results.append(check_archive(root, path, pacman, reader, lists[name]))
+                part = quote(filename, safe=':@+')
+                fetch(f'{MIRROR}/{repo}/os/x86_64/{part}', path, row['SHA256SUM'][0])
+                results.append(check_archive(root, path, pacman, reader, lists[name],
+                                             identity=(name, row['VERSION'][0])))
             except Exception as exc:
                 exc.add_note(f'While comparing {target} ({filename})')
                 raise
