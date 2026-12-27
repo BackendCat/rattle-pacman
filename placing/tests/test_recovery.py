@@ -87,6 +87,23 @@ class Recovery(unittest.TestCase):
                 with self.assertRaisesRegex(DecisionError, "decision failed"):
                     self.deny(recover)
 
+    def test_absolute_links_to_retained_names(self):
+        entries = [("missing", "skip")]
+        apply(self.root, [archive(self.base / "first", entries)], no_extract=["missing"])
+        self.assertFalse((self.root / "missing").exists())
+
+        link = [archive(self.base / "more", [("ref", (LINK, "/missing"))], name="more")]
+        self.deny(apply, link)
+        (self.root / "missing").mkdir()
+        self.deny(apply, link)
+
+    def test_absolute_links_to_existing_targets(self):
+        apply(self.root, [archive(self.base / "first", [("x/", None), ("y", "keep")])])
+        links = [("dir", (LINK, "/x")), ("file", (LINK, "/y"))]
+        apply(self.root, [archive(self.base / "more", links, name="more")])
+        self.assertEqual(os.readlink(self.root / "dir"), "/x")
+        self.assertEqual(os.readlink(self.root / "file"), "/y")
+
     def test_unpublished(self):
         self.commit()
         self.log.rename(self.stage / "manifest")
