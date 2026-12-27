@@ -37,6 +37,14 @@ class Sync(unittest.TestCase):
             with self.assertRaises(Refusal):
                 search(repos, ["[[:unknown:]]"])
 
+    def test_literal_name_with_leading_plus(self):
+        a, b = Package("+app", "1-1", ()), Package("c++", "1-1", ())
+        repos = {"core": {a.name: a, b.name: b}}
+        self.assertEqual(search(repos, ["+app"]), [("core", a)])
+        self.assertEqual(search(repos, ["++", "^c"]), [("core", b)])
+        with self.assertRaises(Refusal):
+            search(repos, ["["])
+
     def test_plan_punctuation_through_cli(self):
         cli = Path(__file__).resolve().parents[1] / "rattle-pacman"
         name, version = "note+@_7", "3!beta-1"

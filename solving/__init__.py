@@ -168,7 +168,13 @@ def _pattern(term):
     expr = re.sub(r"\[(\^?)\[:([a-z]+):\]\]", bracket, term)
     if '[[:' in expr or '[^[:' in expr:
         raise Refusal("use a standalone character class")
-    return re.compile(expr, re.I | re.ASCII)
+    try:
+        return re.compile(expr, re.I | re.ASCII)
+    except re.error:
+        # Some literal name fragments, such as ++, are not expressions.
+        if re.fullmatch(r"[a-zA-Z0-9_@+.\-]+", term):
+            return None
+        raise
 
 
 def search(repos, terms=()):
@@ -181,6 +187,7 @@ def search(repos, terms=()):
     for repo, p in info(repos):
         values = [p.name, *p.fields.get("DESC", ()), *(v.partition("=")[0] for v in p.fields.get("PROVIDES", ())),
                   *p.fields.get("GROUPS", ())]
-        if all(t in p.name or any(pat.search(v) for v in values) for t, pat in patterns):
+        if all(t in p.name or (pat is not None and any(pat.search(v) for v in values))
+               for t, pat in patterns):
             result.append((repo, p))
     return result
