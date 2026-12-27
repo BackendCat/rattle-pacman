@@ -22,13 +22,14 @@ def _directory(value):
 
 
 def _arguments(argv, install):
+    options, tail = query.split_options(argv)
     parser = argparse.ArgumentParser(prog="rattle-pacman" + (" install-empty" if install else ""),
                                      allow_abbrev=False)
     parser.add_argument("--repo", metavar="NAME=DB", action="append", required=True,
                         help="read a local sync database, in the order given")
     parser.add_argument("--packages", type=_directory, required=install, help="local archive directory")
     if install:
-        parser.add_argument("destination", type=query._path)
+        parser.add_argument("destination", type=query._path, nargs="?" if tail else None)
         parser.add_argument("--resume", action="store_true",
                             help="retry an interrupted install in the same private, originally empty root")
         parser.add_argument("--keyring", type=Path, required=True, help="trusted public keys for gpgv")
@@ -45,8 +46,17 @@ def _arguments(argv, install):
         parser.add_argument("--ignore", action="append", default=[])
         parser.add_argument("--ignoregroup", action="append", default=[])
         parser.add_argument("--needed", action="store_true")
-    parser.add_argument("targets", nargs="+" if install else "*")
-    args = parser.parse_intermixed_args(argv)
+    parser.add_argument("targets", nargs="+" if install and not tail else "*")
+    args = parser.parse_intermixed_args(options)
+    if install and args.destination is None:
+        try:
+            args.destination = query._path(tail[0])
+        except argparse.ArgumentTypeError as exc:
+            parser.error(str(exc))
+        tail = tail[1:]
+    args.targets.extend(tail)
+    if install and not args.targets:
+        parser.error("specify an installation target")
     if not install:
         if (args.sysupgrade or args.print_format or args.ignore or args.ignoregroup or args.needed) and not args.print:
             parser.error("use --print for planning options")

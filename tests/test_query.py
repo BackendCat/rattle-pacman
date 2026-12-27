@@ -30,6 +30,17 @@ def _package(db, name, version, files, **extra):
 
 
 class Display(unittest.TestCase):
+    def test_archive_named_like_sync_option(self):
+        args = query._arguments(["-Qip", "first", "-r", "dir", "--", "-Sfile", "--"])
+        self.assertEqual(args.targets, ["first", "-Sfile", "--"])
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("-Sfile", "--sync"):
+                reply = subprocess.run([CLI, "-Qip", "--", name], cwd=folder,
+                                       capture_output=True, text=True, timeout=10)
+                self.assertEqual(reply.returncode, 1, reply.stderr)
+                self.assertIn(name, reply.stderr)
+                self.assertNotIn("usage:", reply.stderr)
+
     def test_excessive_size(self):
         huge = "9" * 400
         for value, basis in ((huge, None), (huge, 1), (1, huge)):

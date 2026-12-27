@@ -17,6 +17,20 @@ from solving import Refusal, search
 
 
 class Sync(unittest.TestCase):
+    def test_end_of_options(self):
+        common = ["--repo", "test=db"]
+        args = _arguments(common + ["-Ss", "--", "-q", "--"], False)
+        self.assertEqual((args.quiet, args.targets), (False, ["-q", "--"]))
+        setup = common + ["--packages", "pkg", "--keyring", "ring"]
+        args = _arguments(setup + ["--", "--resume", "app", "b"], True)
+        self.assertEqual((args.resume, args.destination, args.targets),
+                         (False, Path("--resume"), ["app", "b"]))
+        args = _arguments(["out", "a"] + setup + ["--", "b"], True)
+        self.assertEqual((args.destination, args.targets), (Path("out"), ["a", "b"]))
+        for tail in (["--", "", "app"], ["--", "out"]):
+            with self.subTest(tail=tail), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                _arguments(setup + tail, True)
+
     def test_empty_directory_arguments(self):
         common = ["--repo", "test=db"]
         for install, args in ((False, ["--root", "", "-Sup"]),

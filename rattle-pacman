@@ -16,7 +16,8 @@ def main(argv):
     if argv[:1] == ["install-empty"]:
         from rp import sync
         return sync.main(argv[1:], install=True)
-    if any(a == "--sync" or a.startswith("-S") for a in argv):
+    options, _ = query.split_options(argv)
+    if any(a == "--sync" or a.startswith("-S") for a in options):
         from rp import sync
         return sync.main(argv)
     if argv in ([], ["--help"], ["-h"]):

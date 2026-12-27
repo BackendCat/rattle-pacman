@@ -21,6 +21,15 @@ def _path(value):
     return Path(value)
 
 
+def split_options(argv):
+    # Python 3.12 parse_intermixed_args can interpret the first word after
+    # -- as an option. Keep that entire suffix out of both parsing passes.
+    if "--" not in argv:
+        return argv, []
+    end = argv.index("--")
+    return argv[:end], argv[end + 1:]
+
+
 def _arguments(argv):
     parser = argparse.ArgumentParser(prog="rattle-pacman", allow_abbrev=False)
     parser.add_argument("-Q", "--query", action="store_true", required=True)
@@ -33,7 +42,9 @@ def _arguments(argv):
     parser.add_argument("-r", "--root", type=_path)
     parser.add_argument("-b", "--dbpath", type=_path)
     parser.add_argument("targets", nargs="*")
-    args = parser.parse_intermixed_args(argv)
+    options, tail = split_options(argv)
+    args = parser.parse_intermixed_args(options)
+    args.targets.extend(tail)
     if args.file:
         if args.check or args.owns or args.dbpath or not args.targets:
             raise ValueError("archive queries need file arguments and support -Qp, -Qip and -Qlp")
