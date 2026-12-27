@@ -247,8 +247,12 @@ def _check(package, prefix, root_fd, quiet):
     return bool(missing)
 
 
-def _owner_key(root, root_fd, target):
+def _owner_key(root, root_fd, target, supplied_root):
     path = Path(target).absolute()
+    # Strip the spelling supplied by the caller. Only walk the remainder
+    # from the open image root, without dereferencing the final link.
+    if path.is_relative_to(supplied_root):
+        path = root / path.relative_to(supplied_root)
     if not path.is_relative_to(root):
         path = Path(os.path.abspath(path))
     if not path.is_relative_to(root) or path == root:
@@ -277,7 +281,8 @@ def _owners(args, packages, root, root_fd, prefix):
     if not args.targets:
         print("error: no targets specified (use -h for help)", file=sys.stderr)
         return 1
-    keys = [_owner_key(root, root_fd, path) for path in args.targets]
+    supplied_root = args.root.absolute()
+    keys = [_owner_key(root, root_fd, path, supplied_root) for path in args.targets]
     owners = {key: [] for key in keys}
     for package in packages.values():
         for entry in package.files:

@@ -83,6 +83,14 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(self.query("-Qo", "none/a", "none/b", status=2),
                          ("", "error: No package owns none/a\nerror: No package owns none/b\n"))
 
+    def test_owner_with_root_alias(self):
+        image = self.root
+        self.root = image.with_name("view")
+        self.root.symlink_to(image)
+        self.assertEqual(self.query("-Qqo", self.root / "bin/tool", image / "usr/bin/tool"),
+                         ("alpha\nalpha\n", ""))
+        self.query("-Qqo", self.root / "../usr/bin/tool", status=1)
+
     def test_dangling_and_missing(self):
         self.assertEqual(self.query("-Qk", "alpha"), ("alpha: 3 total files, 0 missing files\n", ""))
         path = self.root / "usr/bin/tool"
