@@ -158,6 +158,19 @@ class QueryTests(unittest.TestCase):
                          ("alpha: 3 total files, 1 missing file\n",
                           f"warning: alpha: {path} (No such file or directory)\n"))
 
+    def test_check_walks_each_sibling_group_once(self):
+        files = ("usr/missing/b", "usr/bin/tool", "usr/bin/gone", "usr/missing/a")
+        package = Package("demo", "1-1", files)
+        root = os.open(self.root, os.O_DIRECTORY)
+        self.addCleanup(os.close, root)
+        output = StringIO()
+
+        with patch.object(query, "_directory", wraps=query._directory) as walk, redirect_stdout(output):
+            self.assertTrue(query._check(package, "/", root, quiet=True))
+
+        self.assertEqual(output.getvalue(), "demo /usr/bin/gone\ndemo /usr/missing/a\ndemo /usr/missing/b\n")
+        self.assertEqual(walk.call_count, 2)
+
     def test_parent_link(self):
         directory = self.root / "usr/bin"
         other = self.root.parent / "other"

@@ -8,6 +8,7 @@ import stat
 import sys
 from collections import defaultdict
 from contextlib import contextmanager
+from itertools import groupby
 from pathlib import Path
 from time import gmtime, strftime
 
@@ -229,13 +230,12 @@ def _directory(root_fd, parts, *, resolve_links=False):
         os.close(fd)
 
 
-def _problem(root_fd, entry):
-    parts = entry.removesuffix("/").split("/")
-    if parts[-1] in ("", ".", ".."):
+def _problem(parent, entry):
+    name = os.path.basename(entry.removesuffix("/"))
+    if name in ("", ".", ".."):
         raise ValueError("invalid file name")
     try:
-        with _directory(root_fd, parts[:-1]) as (parent, _):
-            mode = os.stat(parts[-1], dir_fd=parent, follow_symlinks=False).st_mode
+        mode = os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode
     except OSError as error:
         return error.strerror
     if stat.S_ISDIR(mode) != entry.endswith("/"):
@@ -243,16 +243,32 @@ def _problem(root_fd, entry):
     return None
 
 
+def _problems(root_fd, files):
+    def folder(entry):
+        return os.path.dirname(entry.removesuffix("/"))
+
+    # Group only adjacent siblings so warnings stay in file list order.
+    for path, entries in groupby(sorted(files), folder):
+        parts = path.split("/") if path else ()
+        try:
+            with _directory(root_fd, parts) as (parent, _):
+                for entry in entries:
+                    problem = _problem(parent, entry)
+                    if problem:
+                        yield entry, problem
+        except OSError as error:
+            for entry in entries:
+                yield entry, error.strerror
+
+
 def _check(package, prefix, root_fd, quiet):
     missing = 0
-    for entry in sorted(package.files):
-        problem = _problem(root_fd, entry)
-        if problem:
-            missing += 1
-            if quiet:
-                print(f"{package.name} {prefix}{entry}")
-            else:
-                print(f"warning: {package.name}: {prefix}{entry} ({problem})", file=sys.stderr)
+    for entry, problem in _problems(root_fd, package.files):
+        missing += 1
+        if quiet:
+            print(f"{package.name} {prefix}{entry}")
+        else:
+            print(f"warning: {package.name}: {prefix}{entry} ({problem})", file=sys.stderr)
     if not quiet:
         total = len(package.files)
         print(f"{package.name}: {total} total file{'s' if total != 1 else ''}, "
