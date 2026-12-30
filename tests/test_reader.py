@@ -171,6 +171,20 @@ class Reading(unittest.TestCase):
         with self.assertRaises(OSError):
             reader.local(self.root)
 
+    def test_first_of_repeated_backup_records_counts(self):
+        pkg = self.root / "local/demo-1:2-3"
+        pkg.mkdir(parents=True)
+        (pkg.parent / "ALPM_DB_VERSION").write_text("9\n")
+        (pkg / "desc").write_bytes(DESC)
+        digest = "0" * 32
+        for first, second, expected in ((digest, "(null)", digest), ("(null)", digest, None)):
+            (pkg / "files").write_text(f"%FILES%\na\n\n%BACKUP%\na\t{first}\na\t{second}\n")
+            self.assertEqual(reader.local(self.root)["demo"].backup, {"a": expected})
+
+        (pkg / "files").write_text(f"%FILES%\na\n\n%BACKUP%\na\t{digest}\na\tbroken\n")
+        with self.assertRaises(ValueError):
+            reader.local(self.root)
+
 
 if __name__ == "__main__":
     unittest.main()

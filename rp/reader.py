@@ -125,9 +125,10 @@ def _decode(records, command):
             path, _, digest = line.partition("\t")
             if digest == "(null)":
                 digest = ""
-            if path in backup or (digest and not re.fullmatch("[0-9a-f]{32}", digest)):
+            if digest and not re.fullmatch("[0-9a-f]{32}", digest):
                 raise ValueError(f"invalid backup entry {path!r}")
-            backup[path] = digest or None
+            # A package such as glusterfs can name a file twice. pacman uses the first record.
+            backup.setdefault(path, digest or None)
         packages[name] = Package(name, version, files, backup, script=script, fields=about)
     _validate(packages.values())
     return packages
